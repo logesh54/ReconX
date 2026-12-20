@@ -177,3 +177,197 @@ def offline_intel(monkeypatch):
     monkeypatch.setattr(domain_intel, "get_bootstrap", lambda **kw: None)
     monkeypatch.setattr(domain_intel, "fetch_rdap_domain", fake_fetch)
     monkeypatch.setattr(dns_intel, "collect_dns", fake_collect)
+
+
+# --------------------------------------------------------------------------- Phase 3 fakes
+# Subdomain discovery + IP intelligence network integrations are replaced by
+# deterministic fakes for every test (offline suite). Originals are captured so
+# unit tests can exercise the real parsing/collection functions directly.
+from reconx.modules.builtin import ip_intel as _ip_mod  # noqa: E402
+from reconx.modules.builtin import subdomain_discovery as _sub_mod  # noqa: E402
+
+REAL_SUB_COLLECT_SOURCES = _sub_mod.collect_sources
+REAL_SUB_RESOLVE_HOST = _sub_mod.resolve_host
+REAL_SUB_DETECT_WILDCARD = _sub_mod.detect_wildcard
+REAL_IP_LOOKUP_CYMRU = _ip_mod.lookup_cymru
+REAL_IP_FETCH_RDAP = _ip_mod.fetch_rdap_ip
+REAL_IP_IPINFO_LOOKUP = _ip_mod.ipinfo_lookup
+REAL_IP_PARSE_CYMRU = _ip_mod.parse_cymru
+
+FAKE_DNS_TABLE: dict[tuple[str, str], tuple[str, list[str]]] = {
+    ("www.example.com", "A"): ("NOERROR", ["192.0.2.81"]),
+    ("www.example.com", "AAAA"): ("NOERROR", ["2001:db8::81"]),
+    ("www.example.com", "CNAME"): ("NODATA", []),
+    ("api.example.com", "A"): ("NOERROR", ["192.0.2.82"]),
+    ("api.example.com", "AAAA"): ("NODATA", []),
+    ("api.example.com", "CNAME"): ("NOERROR", ["edge.example-cdn.net."]),
+    ("mail.example.com", "A"): ("NXDOMAIN", []),
+    ("mail.example.com", "AAAA"): ("NXDOMAIN", []),
+    ("mail.example.com", "CNAME"): ("NXDOMAIN", []),
+    ("ghost.example.com", "A"): ("NOERROR", ["203.0.113.250"]),
+    ("ghost.example.com", "AAAA"): ("NODATA", []),
+    ("ghost.example.com", "CNAME"): ("NODATA", []),
+    ("staging.example.com", "A"): ("NOERROR", []),
+    ("staging.example.com", "AAAA"): ("NOERROR", []),
+    ("staging.example.com", "CNAME"): ("NOERROR", []),
+    ("dev.example.com", "A"): ("NOERROR", ["192.0.2.82"]),
+    ("dev.example.com", "AAAA"): ("NODATA", []),
+    ("dev.example.com", "CNAME"): ("NODATA", []),
+}
+
+
+def make_fake_rdap_ip(ip: str) -> dict:
+    v6 = ":" in ip
+    if v6:
+        cidr = {"v6prefix": "2001:db8::", "length": 32}
+        start, end = "2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"
+    else:
+        parts = ip.split(".")
+        cidr = {"v4prefix": ".".join(parts[:3] + ["0"]), "length": 24}
+        start, end = ".".join(parts[:3] + ["0"]), ".".join(parts[:3] + ["255"])
+    return {
+        "objectClassName": "ip network",
+        "handle": f"NET-{ip}",
+        "name": "EXAMPLE-NET",
+        "type": "ASSIGNMENT",
+        "startAddress": start,
+        "endAddress": end,
+        "cidr0_cidrs": [cidr],
+        "events": [
+            {"eventAction": "registration", "eventDate": "2019-01-02T00:00:00Z"},
+            {"eventAction": "last changed", "eventDate": "2024-06-01T00:00:00Z"},
+        ],
+        "entities": [{
+            "objectClassName": "entity",
+            "handle": "ORG-EX1",
+            "roles": ["registrant"],
+            "vcardArray": ["vcard", [
+                ["version", {}, "text", "4.0"],
+                ["fn", {}, "text",
+                 "Example Wildcard GmbH" if ip.startswith("203.0.113.") else "Example Hosting LLC"],
+            ]],
+        }],
+    }
+
+
+def make_fake_cymru(ip: str) -> dict:
+    table = {
+        "192.0.2.55": (64500, "192.0.2.0/24", "US", "arin", "2020-01-01", "EXAMPLE-HOSTING - Example Hosting LLC"),
+        "192.0.2.56": (64501, "192.0.2.0/24", "US", "arin", "2021-02-02", "DIGITALOCEAN-ASN - DigitalOcean, LLC"),
+        "192.0.2.81": (64502, "192.0.2.0/24", "US", "arin", "2021-03-03", "WILDCARD-HOST - Example Hosting LLC"),
+        "192.0.2.82": (64502, "192.0.2.0/24", "US", "arin", "2021-03-03", "WILDCARD-HOST - Example Hosting LLC"),
+        "203.0.113.250": (64503, "203.0.113.0/24", "DE", "ripe", "2022-04-04", "WILDCARD-NET - Example Wildcard GmbH"),
+        "2001:db8::55": (64504, "2001:db8::/32", "US", "arin", "2023-05-05", "GOOGLE-CLOUD-PLATFORM - Google LLC"),
+        "2001:db8::81": (64504, "2001:db8::/32", "US", "arin", "2023-05-05", "GOOGLE-CLOUD-PLATFORM - Google LLC"),
+        "192.0.2.250": (64505, "192.0.2.0/24", "US", "arin", "2018-08-08", "FAILTEST - Unreachable Registry Example"),
+    }
+    if ip not in table:
+        return {"asn": None, "prefix": None, "country": None, "registry": None,
+                "allocated": None, "as_name": None}
+    asn, prefix, cc, reg, allocated, name = table[ip]
+    return {"asn": str(asn), "prefix": prefix, "country": cc, "registry": reg,
+            "allocated": allocated, "as_name": name}
+
+
+def _fake_sub_sources(domain: str) -> list[dict]:
+    if domain == "sourcesfail.test":
+        return [
+            {"source": "crt.sh", "hosts": [], "error": "HTTP 503", "url": None, "raw": {}},
+            {"source": "subfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "assetfinder", "hosts": [], "error": "timed out after 30s", "url": None, "raw": {}},
+        ]
+    if domain == "empty.test":
+        return [
+            {"source": "crt.sh", "hosts": [], "wildcards": [], "error": None, "url": None, "raw": {"entries": 0}},
+            {"source": "subfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "assetfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+        ]
+    return [
+        {"source": "crt.sh",
+         "hosts": [f"www.{domain}", f"api.{domain}", f"mail.{domain}", f"ghost.{domain}", f"staging.{domain}"],
+         "wildcards": [domain], "error": None,
+         "url": f"https://crt.sh/?q=%25.{domain}&output=json",
+         "raw": {"entries": 3, "names_seen": 9, "wildcards": [domain],
+                 "sample": [{"id": 1, "name_value": f"*.{domain}\nwww.{domain}", "not_before": "2024-01-01",
+                             "not_after": "2025-01-01", "issuer_name": "Example CA"}]}},
+        {"source": "subfinder", "hosts": [f"www.{domain}", f"dev.{domain}"],
+         "error": None, "url": None,
+         "raw": {"sub_sources": {"crtsh": 2}, "timed_out": False, "lines": 2, "version": "2.17.0"}},
+        {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+        {"source": "assetfinder", "hosts": [f"api.{domain}", "out.example.org"],
+         "error": None, "url": None,
+         "raw": {"timed_out": False, "version": "1.0"}},
+    ]
+
+
+def _fake_sub_dns_lookup(name: str, rdtype: str) -> tuple[str, list[str]]:
+    key = (name, rdtype)
+    if key in FAKE_DNS_TABLE:
+        return FAKE_DNS_TABLE[key]
+    if name.startswith("reconx-wc-") and rdtype == "A":
+        return "NOERROR", ["203.0.113.250"]
+    if name.startswith("reconx-wc-"):
+        return "NODATA", []
+    return "NXDOMAIN", []
+
+
+def _fake_detect_wildcard(domain: str, **kwargs) -> dict:
+    if domain.startswith("nowild.") or domain == "empty.test":
+        return {"wildcard": False, "ips": [], "samples": []}
+    sample = f"reconx-wc-abcd1234.{domain}"
+    return {"wildcard": True, "ips": ["203.0.113.250"],
+            "samples": [{"name": sample, "a": ["203.0.113.250"], "aaaa": [], "rcode": "NOERROR"}]}
+
+
+def _fake_resolve_domain_ips(domain: str) -> list[str]:
+    if domain.startswith("nxdomain."):
+        return []
+    return ["192.0.2.55", "192.0.2.56", "2001:db8::55"]
+
+
+def _fake_reverse_ptr(ip: str) -> str | None:
+    return {
+        "192.0.2.55": "host.example-dns.net",
+        "192.0.2.56": "host2.example-dns.net",
+    }.get(ip)
+
+
+def _fake_lookup_cymru(ip: str) -> dict:
+    parsed = make_fake_cymru(ip)
+    ok = bool(parsed["asn"])
+    return {**parsed, "ok": ok, "raw": f"AS | IP | BGP Prefix | CC | Registry | Allocated | AS Name\n"
+            f"{parsed['asn']} | {ip} | {parsed['prefix']} | {parsed['country']} | {parsed['registry']} | "
+            f"{parsed['allocated']} | {parsed['as_name']}\n",
+            "error": None if ok else "no ASN mapping returned"}
+
+
+def _fake_fetch_rdap_ip(ip: str, *, client=None, bootstrap=None):
+    url = f"https://rdap.example.test/ip/{ip}"
+    if ip.endswith(".99"):
+        return _ip_mod.RdapIpResult(status=404, url=url, data=None, error="not found")
+    if ip == "192.0.2.250":
+        return _ip_mod.RdapIpResult(status=0, url=url, data=None, error="ReadTimeout: fake")
+    return _ip_mod.RdapIpResult(status=200, url=url, data=make_fake_rdap_ip(ip))
+
+
+def _fake_ipinfo_lookup(ip: str, token: str, *, client=None) -> dict | None:
+    if token != "test-token":
+        return None
+    return {"city": "Los Angeles", "region": "California", "country": "US",
+            "org": "Example Org", "hostname": None}
+
+
+@pytest.fixture(autouse=True)
+def offline_phase3(monkeypatch):
+    """Replace Phase 3 network/tool calls with deterministic fakes for all tests."""
+    monkeypatch.setattr(_sub_mod, "collect_sources", _fake_sub_sources)
+    monkeypatch.setattr(_sub_mod, "detect_wildcard", _fake_detect_wildcard)
+    monkeypatch.setattr(_sub_mod, "_dns_lookup", _fake_sub_dns_lookup)
+    monkeypatch.setattr(_ip_mod, "get_rdap_ip_bootstrap", lambda *a, **k: None)
+    monkeypatch.setattr(_ip_mod, "resolve_domain_ips", _fake_resolve_domain_ips)
+    monkeypatch.setattr(_ip_mod, "reverse_ptr", _fake_reverse_ptr)
+    monkeypatch.setattr(_ip_mod, "lookup_cymru", _fake_lookup_cymru)
+    monkeypatch.setattr(_ip_mod, "fetch_rdap_ip", _fake_fetch_rdap_ip)
+    monkeypatch.setattr(_ip_mod, "ipinfo_lookup", _fake_ipinfo_lookup)

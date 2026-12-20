@@ -32,10 +32,10 @@ PROFILES: tuple[ProfileDef, ...] = (
     ProfileDef(
         id="full_passive",
         title="Full Passive Recon",
-        description="Everything passive: RDAP, DNS, subdomains, CDN, email security, related assets.",
+        description="Everything passive: RDAP, DNS, subdomains, IP intelligence, CDN, email security, related assets.",
         default_mode="passive",
         modules=("scope_check", "domain_intel", "dns_intel", "subdomain_discovery",
-                 "cdn_detection", "email_security", "related_assets"),
+                 "ip_intel", "cdn_detection", "email_security", "related_assets"),
         icon="layers",
     ),
     ProfileDef(

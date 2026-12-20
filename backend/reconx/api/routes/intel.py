@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...db.models import DnsRecord, Domain, Evidence, Scan
+from ...db.models import DnsRecord, Domain, Evidence, IpAddress, Scan, Subdomain
 from ..deps import get_db
-from ..serialize import iso
+from ..serialize import ip_to_dict, iso, subdomain_to_dict
 
 router = APIRouter(tags=["intel"])
 
@@ -138,3 +138,93 @@ def intel_dns_detail(scan_id: int, db: Session = Depends(get_db)) -> dict:
             for r in rows
         ],
     }
+
+
+# --------------------------------------------------------------------------- Phase 3: subdomains / IP
+def _sub_item(s: Subdomain, scan: Scan | None) -> dict:
+    item = subdomain_to_dict(s)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/subdomains")
+def intel_subdomains(limit: int = Query(500, ge=1, le=2000), target: str | None = Query(None, max_length=253),
+                     scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest snapshot per hostname (or all rows of one scan) from the subdomains table."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(
+            select(Subdomain).where(Subdomain.scan_id == scan_id).order_by(Subdomain.hostname)
+        ).all()
+        return {"items": [_sub_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    scan_ids = list(db.scalars(select(Subdomain.scan_id).distinct().order_by(Subdomain.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(Subdomain).where(Subdomain.scan_id == sid).order_by(Subdomain.hostname)).all()
+        for r in rows:
+            if r.hostname in seen:
+                continue
+            seen.add(r.hostname)
+            items.append(_sub_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _ip_item(r: IpAddress, scan: Scan | None) -> dict:
+    item = ip_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/ip")
+def intel_ip(limit: int = Query(200, ge=1, le=1000), target: str | None = Query(None, max_length=253),
+             scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest snapshot per IP address (or all rows of one scan)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(IpAddress).where(IpAddress.scan_id == scan_id).order_by(IpAddress.id)).all()
+        return {"items": [_ip_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    scan_ids = list(db.scalars(select(IpAddress.scan_id).distinct().order_by(IpAddress.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(IpAddress).where(IpAddress.scan_id == sid).order_by(IpAddress.id)).all()
+        for r in rows:
+            if r.ip in seen:
+                continue
+            seen.add(r.ip)
+            items.append(_ip_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+@router.get("/intel/ip/{scan_id}")
+def intel_ip_scan(scan_id: int, db: Session = Depends(get_db)) -> dict:
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        _not_found(f"Scan {scan_id} not found.")
+    rows = db.scalars(select(IpAddress).where(IpAddress.scan_id == scan_id).order_by(IpAddress.id)).all()
+    return {"scan_id": scan_id, "target": scan.target_value,
+            "scan_created_at": iso(scan.created_at),
+            "items": [_ip_item(r, scan) for r in rows]}

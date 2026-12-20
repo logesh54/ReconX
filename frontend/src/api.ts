@@ -5,6 +5,7 @@ import type {
   DnsSummaryItem,
   DomainSnapshot,
   Health,
+  IpSnapshot,
   Meta,
   NewScanPayload,
   ReportGroup,
@@ -14,6 +15,7 @@ import type {
   ScanLog,
   ScanResults,
   SettingItem,
+  SubdomainSnapshot,
 } from "./types";
 
 export class ApiError extends Error {
@@ -84,4 +86,6 @@ export const api = {
   intelDomain: () => request<{ items: DomainSnapshot[] }>("GET", "/api/intel/domain"),
   intelDns: () => request<{ items: DnsSummaryItem[] }>("GET", "/api/intel/dns"),
   intelDnsScan: (scanId: number) => request<DnsDetail>("GET", `/api/intel/dns/${scanId}`),
+  intelSubdomains: () => request<{ items: SubdomainSnapshot[] }>("GET", "/api/intel/subdomains"),
+  intelIp: () => request<{ items: IpSnapshot[] }>("GET", "/api/intel/ip"),
 };

@@ -113,8 +113,9 @@ export default function About() {
             <Info className="h-4 w-4 text-slate-400" /> Current build scope &amp; known limitations
           </h2>
           <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[12px] leading-relaxed text-slate-400">
-            <li>Phase 2 ships passive domain intelligence (RDAP: registrar, dates, statuses, nameservers, DNSSEC indicators) and DNS intelligence (A/AAAA/MX/NS/TXT/SOA/CAA/SRV/DS, DMARC/DKIM TXT, PTR, provider inference, raw responses kept as evidence).</li>
-            <li>Phase 3 adds passive subdomain discovery and IP intelligence (ASN/ownership). Phases 4–6 add HTTP/tech fingerprinting, WAF/CDN detection, TLS, email security, authorized port scanning and related assets.</li>
+            <li>Phase 2 ships passive domain intelligence (RDAP) and DNS intelligence (records, DMARC/DKIM/SPF signals, provider inference, raw responses as evidence).</li>
+            <li>Phase 3 adds passive subdomain discovery (crt.sh + subfinder/amass/assetfinder, dedupe, DNS resolution, wildcard detection) and IP intelligence (RDAP network registration, Team Cymru ASN/prefix, reverse DNS, optional IPinfo enrichment, heuristic cloud/hosting indicators).</li>
+            <li>Phases 4–6 add HTTP/tech fingerprinting, WAF/CDN detection, TLS, email security, authorized port scanning, related assets and the evidence-only asset graph.</li>
             <li>Report generation (PDF/HTML/JSON/CSV/XLSX) and scan comparison arrive in Phase 7.</li>
             <li>Dashboard is local-only and unauthenticated by design — it binds to 127.0.0.1 and validates the Host header.</li>
             <li>Optional external tools never crash the app; missing tools are reported here and modules that need them fail gracefully.</li>

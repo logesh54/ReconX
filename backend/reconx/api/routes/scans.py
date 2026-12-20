@@ -36,7 +36,16 @@ from ...db.models import (
 from ...modules import registry
 from ..deps import get_db
 from ..schemas import ScanCreate
-from ..serialize import dns_record_to_dict, domain_to_dict, log_to_dict, row_to_dict, scan_to_dict
+from ..serialize import (
+    asn_to_dict,
+    dns_record_to_dict,
+    domain_to_dict,
+    ip_to_dict,
+    log_to_dict,
+    row_to_dict,
+    scan_to_dict,
+    subdomain_to_dict,
+)
 
 log = logging.getLogger("reconx.api.scans")
 router = APIRouter(tags=["scans"])
@@ -234,9 +243,24 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
                 select(DnsRecord).where(DnsRecord.scan_id == scan_id).order_by(DnsRecord.id)
             ).all()
         ],
-        "subdomains": rows(Subdomain),
-        "ip_addresses": rows(IpAddress),
-        "asn_information": rows(AsnInformation),
+        "subdomains": [
+            subdomain_to_dict(x)
+            for x in db.scalars(
+                select(Subdomain).where(Subdomain.scan_id == scan_id).order_by(Subdomain.hostname)
+            ).all()
+        ],
+        "ip_addresses": [
+            ip_to_dict(x)
+            for x in db.scalars(
+                select(IpAddress).where(IpAddress.scan_id == scan_id).order_by(IpAddress.id)
+            ).all()
+        ],
+        "asn_information": [
+            asn_to_dict(x)
+            for x in db.scalars(
+                select(AsnInformation).where(AsnInformation.scan_id == scan_id).order_by(AsnInformation.asn)
+            ).all()
+        ],
         "waf_detections": rows(WafDetection),
         "cdn_detections": rows(CdnDetection),
         "technologies": rows(Technology),
@@ -290,10 +314,16 @@ def scan_graph(scan_id: int, db: Session = Depends(get_db)) -> dict:
     for row in db.scalars(select(IpAddress).where(IpAddress.scan_id == scan_id)).all():
         iid = f"ip:{row.ip}"
         if iid not in nodes:
-            nodes[iid] = {"id": iid, "type": "ip", "label": row.ip, "data": {}}
+            nodes[iid] = {"id": iid, "type": "ip", "label": row.ip, "data": {"ip": row.ip}}
         nodes[iid]["data"].update({
             "asn": row.asn, "asn_org": row.asn_org, "country": row.country, "ptr": row.ptr,
+            "prefix": row.prefix, "cloud_provider": row.cloud_provider,
         })
+        raw = row.raw_json if isinstance(row.raw_json, dict) else {}
+        if scan.target_kind in ("ipv4", "ipv6") and row.ip == scan.target_value:
+            add_edge(target_node_id, iid, "scanned_address", "ip_intel")
+        elif raw.get("origin") == "dns":
+            add_edge(target_node_id, iid, "resolves_to", "dns_resolution")
 
     return {
         "scan_id": scan_id,

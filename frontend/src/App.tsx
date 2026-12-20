@@ -11,6 +11,8 @@ import About from "./pages/About";
 import IntelPage from "./pages/IntelPage";
 import DomainIntelPage from "./pages/DomainIntelPage";
 import DnsIntelPage from "./pages/DnsIntelPage";
+import SubdomainsIntelPage from "./pages/SubdomainsIntelPage";
+import IpIntelPage from "./pages/IpIntelPage";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -22,14 +24,8 @@ export default function App() {
         <Route path="scans" element={<ScanHistory />} />
         <Route path="scans/:id" element={<ScanDetail />} />
         <Route path="intel/domain" element={<DomainIntelPage />} />
-        <Route
-          path="intel/ip"
-          element={<IntelPage title="IP Intelligence" description="ASN, ownership, network prefix, geo and reverse DNS for observed IPs." phase={3} />}
-        />
-        <Route
-          path="intel/subdomains"
-          element={<IntelPage title="Subdomain Discovery" description="Passive subdomain enumeration, DNS resolution and wildcard detection." phase={3} />}
-        />
+        <Route path="intel/ip" element={<IpIntelPage />} />
+        <Route path="intel/subdomains" element={<SubdomainsIntelPage />} />
         <Route path="intel/dns" element={<DnsIntelPage />} />
         <Route
           path="intel/waf"

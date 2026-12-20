@@ -138,6 +138,63 @@ def dns_record_to_dict(r) -> dict:
     }
 
 
+def subdomain_to_dict(s) -> dict:
+    return {
+        "id": s.id,
+        "scan_id": s.scan_id,
+        "hostname": s.hostname,
+        "discovery_sources": s.discovery_sources_json or [],
+        "dns_status": s.dns_status,
+        "ip_addresses": s.ip_addresses_json or [],
+        "cname": s.cname_json or [],
+        "is_wildcard": bool(s.is_wildcard),
+        "first_seen_at": iso(s.first_seen_at),
+        "last_seen_at": iso(s.last_seen_at),
+        "resolved_at": iso(s.resolved_at),
+        "evidence": s.evidence_json or {},
+    }
+
+
+def ip_to_dict(r) -> dict:
+    raw = r.raw_json if isinstance(r.raw_json, dict) else {}
+    sources = [k for k in ("rdap", "cymru", "ipinfo") if raw.get(k)]
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "ip": r.ip,
+        "version": r.version,
+        "is_global": r.is_global,
+        "ptr": r.ptr,
+        "asn": r.asn,
+        "asn_org": r.asn_org,
+        "isp": r.isp,
+        "prefix": r.prefix,
+        "country": r.country,
+        "region": r.region,
+        "city": r.city,
+        "is_hosting": r.is_hosting,
+        "cloud_provider": r.cloud_provider,
+        "sources": sources,
+        "collected_at": iso(r.collected_at),
+    }
+
+
+def asn_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "ip": r.ip,
+        "asn": r.asn,
+        "name": r.name,
+        "description": r.description,
+        "country": r.country,
+        "registry": r.registry_name,
+        "prefix": r.prefix,
+        "source": r.source,
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def row_to_dict(obj, *, drop: tuple[str, ...] = ("raw_json",)) -> dict:
     """Generic ORM row serializer for result tables."""
     out: dict = {}

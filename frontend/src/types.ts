@@ -229,13 +229,62 @@ export interface ScanDomainResult {
   fetched_at: string | null;
 }
 
+export interface SubdomainRow {
+  id: number;
+  scan_id: number;
+  hostname: string;
+  discovery_sources: string[];
+  dns_status: string | null;
+  ip_addresses: string[];
+  cname: string[];
+  is_wildcard: boolean;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  resolved_at: string | null;
+  evidence: Record<string, unknown>;
+}
+
+export interface IpRow {
+  id: number;
+  scan_id: number;
+  ip: string;
+  version: number | null;
+  is_global: boolean | null;
+  ptr: string | null;
+  asn: string | null;
+  asn_org: string | null;
+  isp: string | null;
+  prefix: string | null;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  is_hosting: boolean | null;
+  cloud_provider: string | null;
+  sources: string[];
+  collected_at: string | null;
+}
+
+export interface AsnRow {
+  id: number;
+  scan_id: number;
+  ip: string | null;
+  asn: string;
+  name: string | null;
+  description: string | null;
+  country: string | null;
+  registry: string | null;
+  prefix: string | null;
+  source: string | null;
+  collected_at: string | null;
+}
+
 export interface ScanResults {
   scan: Scan;
   domain: ScanDomainResult | null;
   dns_records: DnsRecordRow[];
-  subdomains: Record<string, unknown>[];
-  ip_addresses: Record<string, unknown>[];
-  asn_information: Record<string, unknown>[];
+  subdomains: SubdomainRow[];
+  ip_addresses: IpRow[];
+  asn_information: AsnRow[];
   waf_detections: Record<string, unknown>[];
   cdn_detections: Record<string, unknown>[];
   technologies: Record<string, unknown>[];
@@ -376,4 +425,15 @@ export interface NewScanPayload {
   scope_note?: string;
   label?: string;
   requested_by?: "web" | "cli";
+}
+
+/* ---- Subdomain / IP intelligence snapshots (Phase 3) ---- */
+export interface SubdomainSnapshot extends SubdomainRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface IpSnapshot extends IpRow {
+  target: string | null;
+  scan_created_at: string | null;
 }

@@ -397,14 +397,177 @@ export default function ScanDetail() {
         </div>
       )}
 
+      {/* Subdomains */}
+      {results && results.subdomains.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Subdomains</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.subdomains.length} hostname{results.subdomains.length === 1 ? "" : "s"} · passive discovery → DNS resolution
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Subdomain</th>
+                  <th>DNS</th>
+                  <th>IP addresses</th>
+                  <th>CNAME</th>
+                  <th>Sources</th>
+                  <th>Flag</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.subdomains.map((s) => (
+                  <tr key={s.id}>
+                    <td className="align-top font-mono text-[12px] text-slate-100">{s.hostname}</td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-slate-300">{s.dns_status ?? "unknown"}</span>
+                    </td>
+                    <td className="align-top">
+                      {s.ip_addresses.length === 0 ? (
+                        <span className="text-slate-500">—</span>
+                      ) : (
+                        <ul className="space-y-0.5 font-mono text-[11px] text-slate-300">
+                          {s.ip_addresses.map((ip) => <li key={ip}>{ip}</li>)}
+                        </ul>
+                      )}
+                    </td>
+                    <td className="align-top font-mono text-[11px] text-slate-300">
+                      {s.cname.length === 0 ? "—" : s.cname.join(", ")}
+                    </td>
+                    <td className="align-top">
+                      <div className="flex flex-wrap gap-1">
+                        {s.discovery_sources.map((src) => (
+                          <span key={src} className="chip border-line bg-navy-900/60 text-[11px] text-slate-300">{src}</span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="align-top">
+                      {s.is_wildcard ? (
+                        <span className="chip border-amber-500/40 bg-amber-500/10 text-amber-300">wildcard</span>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* IP intelligence */}
+      {results && results.ip_addresses.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">IP intelligence</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.ip_addresses.length} address{results.ip_addresses.length === 1 ? "" : "es"} · RDAP network + ASN + PTR
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>IP</th>
+                  <th>ASN</th>
+                  <th>Organization</th>
+                  <th>Country</th>
+                  <th>Prefix</th>
+                  <th>Hosting / Cloud</th>
+                  <th>PTR</th>
+                  <th>Sources</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.ip_addresses.map((ip) => (
+                  <tr key={ip.id}>
+                    <td className="align-top font-mono text-[12px] text-slate-100">
+                      {ip.ip}
+                      <div className="text-[10px] text-slate-500">IPv{ip.version ?? "?"}</div>
+                    </td>
+                    <td className="align-top font-mono text-[11px] text-blue-200">{ip.asn ? `AS${ip.asn}` : "—"}</td>
+                    <td className="align-top max-w-[260px] text-[12px] text-slate-300">{ip.asn_org ?? "—"}</td>
+                    <td className="align-top text-slate-300">{ip.country ?? "—"}</td>
+                    <td className="align-top font-mono text-[11px] text-slate-300">{ip.prefix ?? "—"}</td>
+                    <td className="align-top">
+                      <div className="flex flex-wrap gap-1">
+                        {ip.cloud_provider && (
+                          <span className="chip border-blue-500/40 bg-blue-500/10 text-blue-200">{ip.cloud_provider}</span>
+                        )}
+                        {ip.is_hosting === true && !ip.cloud_provider && (
+                          <span className="chip border-amber-500/40 bg-amber-500/10 text-amber-300">hosting</span>
+                        )}
+                        {!ip.cloud_provider && ip.is_hosting !== true && <span className="text-slate-500">—</span>}
+                      </div>
+                    </td>
+                    <td className="align-top font-mono text-[11px] text-slate-300">{ip.ptr ?? "—"}</td>
+                    <td className="align-top">
+                      <div className="flex flex-wrap gap-1">
+                        {ip.sources.map((src) => (
+                          <span key={src} className="chip border-line bg-navy-900/60 text-[10px] uppercase text-slate-400">{src}</span>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-5 pb-4 text-[11px] text-slate-500">
+            Cloud/hosting labels are heuristic inferences from ASN and registry names, not proof of ownership.
+          </p>
+        </div>
+      )}
+
+      {/* ASN information */}
+      {results && results.asn_information.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">ASN information</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.asn_information.length} unique AS / prefix pair{results.asn_information.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>ASN</th>
+                  <th>Organization</th>
+                  <th>Prefix</th>
+                  <th>Registry</th>
+                  <th>Country</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.asn_information.map((a) => (
+                  <tr key={a.id}>
+                    <td className="align-top font-mono text-[12px] text-blue-200">AS{a.asn}</td>
+                    <td className="align-top max-w-[300px] text-[12px] text-slate-300">{a.name ?? "—"}</td>
+                    <td className="align-top font-mono text-[11px] text-slate-300">{a.prefix ?? "—"}</td>
+                    <td className="align-top text-slate-300">{a.registry ?? "—"}</td>
+                    <td className="align-top text-slate-300">{a.country ?? "—"}</td>
+                    <td className="align-top text-[11px] text-slate-500">{a.source ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* other result sets summary */}
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
         {assetCounts.length === 0 ? (
           <p className="mt-2 text-[12px] text-slate-500">
-            No reconnaissance asset tables have rows for this scan. Subdomain, IP intelligence,
-            WAF/CDN, technology, TLS, email, related-asset and port outputs are populated from
-            Phase 3 onwards.
+            No additional reconnaissance asset tables have rows for this scan. WAF/CDN, technology,
+            TLS, email-security, related-asset and port outputs appear here once their modules run.
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">
