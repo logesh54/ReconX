@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -19,6 +22,27 @@ def _sqlite_pragmas(dbapi_conn, _record) -> None:  # pragma: no cover - exercise
     cur.close()
 
 
+def _sqlite_path(url: str) -> Path | None:
+    if url.startswith("sqlite:///") and ":memory:" not in url:
+        raw = url[len("sqlite:///"):]
+        return Path(raw.split("?", 1)[0])
+    return None
+
+
+def _harden_sqlite_files(url: str) -> None:
+    """Keep the database (which may hold API tokens) owner-readable only."""
+    path = _sqlite_path(url)
+    if path is None:
+        return
+    for suffix in ("", "-wal", "-shm"):
+        target = Path(str(path) + suffix)
+        try:
+            if target.exists():
+                os.chmod(target, 0o600)
+        except OSError:
+            pass
+
+
 def make_engine(url: str | None = None) -> Engine:
     url = url or database_url()
     kwargs: dict = {"future": True}
@@ -30,6 +54,7 @@ def make_engine(url: str | None = None) -> Engine:
         if ":memory:" not in url:
             with engine.connect() as conn:
                 conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+            _harden_sqlite_files(url)
     return engine
 
 

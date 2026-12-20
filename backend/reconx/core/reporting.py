@@ -171,6 +171,26 @@ def render_pdf(html: str) -> bytes:
     return HTML(string=html).write_pdf()
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _csv_safe_text(value: str) -> str:
+    """Neutralise spreadsheet formula injection (CWE-1236) for CSV and XLSX cells.
+
+    Untrusted reconnaissance data (HTTP headers, titles, DNS/RDAP strings, banners)
+    can begin with '=', '+', '-', '@' or control prefixes, optionally after
+    whitespace; prefixing an apostrophe keeps the cell literal in Excel/LibreOffice.
+    """
+    if value and value.lstrip(" \t\r\n")[:1] in _CSV_FORMULA_PREFIXES:
+        return "'" + value
+    return value
+
+
+def _payload_bytes(evidence: dict[str, Any]) -> int:
+    """UTF-8 byte length of the evidence payload (matches the serialized JSONL size)."""
+    return len(json.dumps(evidence.get("payload_json") or {}, ensure_ascii=False, default=str).encode("utf-8"))
+
+
 def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in row.items():
@@ -178,6 +198,8 @@ def _row_to_csv_dict(row: dict[str, Any]) -> dict[str, Any]:
             out[k] = json.dumps(v, ensure_ascii=False)
         elif isinstance(v, bool):
             out[k] = "true" if v else "false"
+        elif isinstance(v, str):
+            out[k] = _csv_safe_text(v)
         elif v is None:
             out[k] = ""
         else:
@@ -285,7 +307,7 @@ def render_xlsx(data: dict[str, Any]) -> bytes:
         fill_sheet(wb.create_sheet(title[:31]), rows)
     ev_rows = [{"id": e.get("id"), "module": e.get("module"), "kind": e.get("kind"), "source": e.get("source"),
                 "source_url": e.get("source_url"), "note": e.get("note"), "collected_at": e.get("collected_at"),
-                "payload_bytes": len(json.dumps(e.get("payload_json") or {}, default=str))}
+                "payload_bytes": _payload_bytes(e)}
                for e in data["evidence"]]
     fill_sheet(wb.create_sheet("Evidence Index"), ev_rows)
     out = io.BytesIO()
@@ -368,7 +390,7 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
                + ("\n" if ev_rows else ""))
     idx_rows = [{"id": e.get("id"), "module": e.get("module"), "kind": e.get("kind"), "source": e.get("source"),
                  "source_url": e.get("source_url"), "note": e.get("note"), "collected_at": e.get("collected_at"),
-                 "payload_bytes": len(json.dumps(e.get("payload_json") or {}, default=str))} for e in ev_rows]
+                 "payload_bytes": _payload_bytes(e)} for e in ev_rows]
     write_file("evidence/index.csv", rows_to_csv(idx_rows))
 
     manifest_files = []
@@ -385,7 +407,7 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
     for old in db.scalars(select(Report).where(Report.scan_id == scan_id)).all():
         db.delete(old)
     files_out: list[dict[str, Any]] = []
-    for path in sorted(written) + [out_dir / "manifest.json"]:
+    for path in sorted(written):
         if not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()

@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from ..api.serialize import iso
 from ..db.models import (AsnInformation, CdnDetection, DnsRecord, EmailSecurity, Evidence, Finding,
-                         IpAddress, OpenPort, RelatedAsset, Scan, Subdomain, Technology, TlsCertificate,
-                         WafDetection)
+                         IpAddress, OpenPort, RelatedAsset, Scan, ScanModule, Subdomain, Technology,
+                         TlsCertificate, WafDetection)
 from .reporting import SECURITY_HEADERS
 
 
@@ -161,9 +161,11 @@ def _email(db: Session, sid: int) -> dict[str, dict]:
     return out
 
 
-def _findings(db: Session, sid: int) -> dict[str, dict]:
+def _findings(db: Session, sid: int, allowed_modules: set[str] | None = None) -> dict[str, dict]:
     out = {}
     for f in db.scalars(select(Finding).where(Finding.scan_id == sid)).all():
+        if allowed_modules is not None and (f.module or "") not in allowed_modules:
+            continue
         key = f"{f.module or ''}|{f.title}"
         out[key] = {"module": f.module or "", "title": f.title, "severity": f.severity or "info",
                     "classification": f.classification or "", "confidence": f.confidence or "",
@@ -198,6 +200,77 @@ def diff_maps(a: dict[str, dict], b: dict[str, dict], fields: list[str]) -> dict
             "counts": {"added": len(added), "removed": len(removed), "changed": len(changed)}}
 
 
+CATEGORY_MODULES: dict[str, tuple[str, ...]] = {
+    "subdomains": ("subdomain_discovery",),
+    "dns_records": ("dns_intel",),
+    "ip_addresses": ("ip_intel",),
+    "asns": ("ip_intel",),
+    "technologies": ("tech_fingerprint",),
+    "cdn": ("cdn_detection",),
+    "waf": ("waf_detection",),
+    "tls_certificates": ("tls_analysis",),
+    "http_headers": ("http_analysis",),
+    "open_ports": ("port_service",),
+    "related_assets": ("related_assets",),
+    "email_security": ("email_security",),
+}
+
+_CATEGORY_FIELDS: dict[str, list[str]] = {
+    "subdomains": ["dns_status", "ip_addresses", "cname", "is_wildcard", "sources"],
+    "dns_records": ["values", "ttl"],
+    "ip_addresses": ["asn", "asn_org", "prefix", "country", "ptr", "cloud_provider"],
+    "asns": ["name", "description", "country", "prefixes"],
+    "technologies": ["version", "category", "confidence"],
+    "cdn": ["provider", "detected", "confidence", "cname"],
+    "waf": ["provider", "detected", "confidence", "detection_method"],
+    "tls_certificates": ["subject", "issuer", "valid_until", "san", "protocols", "hsts", "expired"],
+    "http_headers": ["https_available", "server", "present", "missing"],
+    "open_ports": ["state", "service", "product", "version"],
+    "related_assets": ["asset_type", "confidence", "source"],
+    "email_security": ["spf", "spf_lookups", "dmarc", "dmarc_pct", "dkim_selectors",
+                       "dkim_with_keys", "dnssec", "mx_count"],
+}
+_FINDING_FIELDS = ["severity", "classification", "confidence"]
+
+
+def _empty_diff() -> dict[str, Any]:
+    return {"added": [], "removed": [], "changed": [],
+            "counts": {"added": 0, "removed": 0, "changed": 0}}
+
+
+def _module_states(db: Session, scan_id: int) -> dict[str, str]:
+    """Module name -> status for the modules the scan planned (missing = never ran)."""
+    out: dict[str, str] = {}
+    for m in db.scalars(select(ScanModule).where(ScanModule.scan_id == scan_id)).all():
+        out[m.name] = m.status or ""
+    return out
+
+
+def _coverage_state(modules: tuple[str, ...], states: dict[str, str]) -> str:
+    values = [states.get(m) for m in modules]
+    if all(v == "completed" for v in values):
+        return "completed"
+    if any(v is None for v in values):
+        return "not_collected"
+    if len(values) == 1:
+        return values[0] or "not_collected"
+    return "incomplete"
+
+
+def _state_label(state: str) -> str:
+    return {
+        "completed": "collected",
+        "not_collected": "not collected by this scan",
+        "not_run": "module not run",
+        "failed": "module failed",
+        "skipped": "module skipped",
+        "cancelled": "module cancelled",
+        "pending": "module not finished",
+        "running": "module not finished",
+        "incomplete": "some modules did not complete",
+    }.get(state, state or "not collected")
+
+
 def compare_scans(db: Session, base_id: int, other_id: int) -> dict[str, Any]:
     base = db.get(Scan, base_id)
     other = db.get(Scan, other_id)
@@ -212,39 +285,70 @@ def compare_scans(db: Session, base_id: int, other_id: int) -> dict[str, Any]:
     if base.status != "completed" or other.status != "completed":
         raise CompareError("scan_not_completed", "Both scans must be completed before comparison.", 409)
 
-    categories = {
-        "subdomains": diff_maps(_subdomains(db, base_id), _subdomains(db, other_id),
-                                ["dns_status", "ip_addresses", "cname", "is_wildcard", "sources"]),
-        "dns_records": diff_maps(_dns(db, base_id), _dns(db, other_id), ["values", "ttl"]),
-        "ip_addresses": diff_maps(_ips(db, base_id), _ips(db, other_id),
-                                  ["asn", "asn_org", "prefix", "country", "ptr", "cloud_provider"]),
-        "asns": diff_maps(_asns(db, base_id), _asns(db, other_id), ["name", "description", "country", "prefixes"]),
-        "technologies": diff_maps(_technologies(db, base_id), _technologies(db, other_id),
-                                  ["version", "category", "confidence"]),
-        "cdn": diff_maps(_cdn(db, base_id), _cdn(db, other_id), ["provider", "detected", "confidence", "cname"]),
-        "waf": diff_maps(_waf(db, base_id), _waf(db, other_id), ["provider", "detected", "confidence", "detection_method"]),
-        "tls_certificates": diff_maps(_tls(db, base_id), _tls(db, other_id),
-                                      ["subject", "issuer", "valid_until", "san", "protocols", "hsts", "expired"]),
-        "http_headers": diff_maps(_http_headers(db, base_id), _http_headers(db, other_id),
-                                  ["https_available", "server", "present", "missing"]),
-        "open_ports": diff_maps(_ports(db, base_id), _ports(db, other_id),
-                                ["state", "service", "product", "version"]),
-        "related_assets": diff_maps(_related(db, base_id), _related(db, other_id),
-                                    ["asset_type", "confidence", "source"]),
-        "email_security": diff_maps(_email(db, base_id), _email(db, other_id),
-                                    ["spf", "spf_lookups", "dmarc", "dmarc_pct", "dkim_selectors",
-                                     "dkim_with_keys", "dnssec", "mx_count"]),
-        "findings": diff_maps(_findings(db, base_id), _findings(db, other_id),
-                              ["severity", "classification", "confidence"]),
+    base_mods = _module_states(db, base_id)
+    other_mods = _module_states(db, other_id)
+    builders = {
+        "subdomains": _subdomains, "dns_records": _dns, "ip_addresses": _ips, "asns": _asns,
+        "technologies": _technologies, "cdn": _cdn, "waf": _waf, "tls_certificates": _tls,
+        "http_headers": _http_headers, "open_ports": _ports, "related_assets": _related,
+        "email_security": _email,
     }
+    categories: dict[str, dict[str, Any]] = {}
+    for name, mods in CATEGORY_MODULES.items():
+        base_state = _coverage_state(mods, base_mods)
+        other_state = _coverage_state(mods, other_mods)
+        if base_state == "completed" and other_state == "completed":
+            cat = diff_maps(builders[name](db, base_id), builders[name](db, other_id), _CATEGORY_FIELDS[name])
+            cat["status"] = "compared"
+            cat["coverage"] = {"base": base_state, "other": other_state, "modules": list(mods), "reason": None}
+        else:
+            cat = _empty_diff()
+            cat["status"] = "not_comparable"
+            reason = (f"Base scan: {_state_label(base_state)}; newer scan: {_state_label(other_state)}. "
+                      "Missing data is not treated as added or removed.")
+            cat["coverage"] = {"base": base_state, "other": other_state, "modules": list(mods),
+                               "reason": reason}
+        categories[name] = cat
 
-    base_tls = _tls(db, base_id)
-    other_tls = _tls(db, other_id)
+    # Findings span modules: compare only modules that completed in BOTH scans so a
+    # narrower profile never turns un-run module findings into false removals.
+    base_completed = {m for m, st in base_mods.items() if st == "completed"}
+    other_completed = {m for m, st in other_mods.items() if st == "completed"}
+    common_modules = base_completed & other_completed
+    if common_modules:
+        findings_cat = diff_maps(_findings(db, base_id, common_modules),
+                                 _findings(db, other_id, common_modules), _FINDING_FIELDS)
+        findings_cat["status"] = "compared" if base_completed == other_completed else "partial"
+        reason = None if base_completed == other_completed else (
+            "Only modules completed in both scans are compared; findings from modules run by one scan only "
+            "are not treated as added or removed.")
+        findings_cat["coverage"] = {"base": "completed", "other": "completed",
+                                    "modules": sorted(common_modules),
+                                    "base_modules": sorted(base_completed),
+                                    "other_modules": sorted(other_completed), "reason": reason}
+    else:
+        findings_cat = _empty_diff()
+        findings_cat["status"] = "not_comparable"
+        reason = ("No module completed in both scans; findings cannot be compared across different "
+                  "profiles.")
+        findings_cat["coverage"] = {"base": "not_collected", "other": "not_collected", "modules": [],
+                                    "base_modules": sorted(base_completed),
+                                    "other_modules": sorted(other_completed), "reason": reason}
+    categories["findings"] = findings_cat
+
+    # Expired certificates: only call one "newly expired" when the baseline TLS scan actually
+    # observed the host as not-expired. A missing baseline row is never proof of new expiry.
+    base_tls_ok = _coverage_state(CATEGORY_MODULES["tls_certificates"], base_mods) == "completed"
+    other_tls_ok = _coverage_state(CATEGORY_MODULES["tls_certificates"], other_mods) == "completed"
+    base_tls = _tls(db, base_id) if base_tls_ok else {}
+    other_tls = _tls(db, other_id) if other_tls_ok else {}
     expired = []
     for host, cert in sorted(other_tls.items()):
         if cert["expired"]:
+            prev = base_tls.get(host)
+            newly_expired = bool(base_tls_ok and prev is not None and not prev.get("expired"))
             expired.append({"hostname": host, "valid_until": cert["valid_until"],
-                            "newly_expired": not bool((base_tls.get(host) or {}).get("expired"))})
+                            "newly_expired": newly_expired})
 
     totals = {"added": 0, "removed": 0, "changed": 0}
     per_category = {}
@@ -263,13 +367,23 @@ def compare_scans(db: Session, base_id: int, other_id: int) -> dict[str, Any]:
         "base": scan_head(base), "other": scan_head(other),
         "target": base.target_value,
         "generated_at": iso(now_utc()),
-        "summary": {"totals": totals, "per_category": per_category},
+        "summary": {
+            "totals": totals,
+            "per_category": per_category,
+            "not_comparable": sorted(n for n, c in categories.items() if c["status"] == "not_comparable"),
+            "partial": sorted(n for n, c in categories.items() if c["status"] == "partial"),
+        },
         "categories": categories,
         "expired_certificates": expired,
         "notes": [
-            "Comparison covers stored rows of both scans; a category is empty when neither scan collected it.",
+            "Comparison covers stored rows of both scans; categories are only compared when the matching "
+            "module completed in both scans. Missing data is never interpreted as a confirmed removal.",
             "“added” = present in the newer scan only, “removed” = present in the older scan only, "
             "“changed” = present in both with differing fields.",
+            "DNS TTL and rotating answer changes are recorded as changed DNS records only; they are not "
+            "security vulnerabilities.",
+            "Newly expired certificates require the baseline TLS scan to have observed the same hostname "
+            "as not expired.",
         ],
     }
 

@@ -600,6 +600,15 @@ export interface CompareCategory {
   removed: Record<string, unknown>[];
   changed: CompareChangedItem[];
   counts: { added: number; removed: number; changed: number };
+  status?: "compared" | "partial" | "not_comparable";
+  coverage?: {
+    base: string;
+    other: string;
+    modules: string[];
+    base_modules?: string[];
+    other_modules?: string[];
+    reason?: string | null;
+  };
 }
 
 export interface CompareScanHead {
@@ -626,6 +635,8 @@ export interface CompareResult {
   summary: {
     totals: { added: number; removed: number; changed: number };
     per_category: Record<string, { added: number; removed: number; changed: number }>;
+    not_comparable?: string[];
+    partial?: string[];
   };
   categories: Record<string, CompareCategory>;
   expired_certificates: CompareExpiredCert[];

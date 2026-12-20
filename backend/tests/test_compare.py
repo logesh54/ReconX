@@ -70,11 +70,11 @@ def test_compare_categories_added_removed_changed(client, monkeypatch):
             base = {**base, "as_name": "EXAMPLE-HOSTING RENAMED"}
         return base
 
-    def patched_whatweb(url: str, *, timeout_s: float = 35.0) -> dict:
+    def patched_whatweb(url: str, *, timeout_s: float = 35.0, **kwargs) -> dict:
         out = _fake_whatweb_scan(url, timeout_s=timeout_s)
         return out
 
-    def patched_httpx(url: str, *, timeout_s: float = 25.0) -> dict:
+    def patched_httpx(url: str, *, timeout_s: float = 25.0, **kwargs) -> dict:
         out = tech_mod_real_httpx(url, timeout_s=timeout_s)
         if url == "https://example.com/":
             out["candidates"].append({"name": "Drupal", "category": "CMS", "version": "10.2",
@@ -93,7 +93,7 @@ def test_compare_categories_added_removed_changed(client, monkeypatch):
             out.append(c)
         return out
 
-    def patched_waf(url: str, *, timeout_s: float = 75.0) -> dict:
+    def patched_waf(url: str, *, timeout_s: float = 75.0, **kwargs) -> dict:
         if url == "https://example.com/":
             base = _fake_wafw00f_scan(url, timeout_s=timeout_s)
             return {**base, "entries": []}

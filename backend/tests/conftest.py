@@ -514,7 +514,7 @@ def _fake_fetch_page(url: str, target=None) -> dict:
             "redirect_blocked": None}
 
 
-def _fake_whatweb_scan(url: str, *, timeout_s: float = 35.0) -> dict:
+def _fake_whatweb_scan(url: str, *, timeout_s: float = 35.0, proxy_url: str | None = None) -> dict:
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
@@ -548,7 +548,7 @@ def _fake_whatweb_scan(url: str, *, timeout_s: float = 35.0) -> dict:
                                                 for c in cands}}] if cands else []}
 
 
-def _fake_httpx_cli_scan(url: str, *, timeout_s: float = 25.0) -> dict:
+def _fake_httpx_cli_scan(url: str, *, timeout_s: float = 25.0, proxy_url: str | None = None) -> dict:
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
@@ -570,7 +570,7 @@ def _fake_httpx_cli_scan(url: str, *, timeout_s: float = 25.0) -> dict:
             "raw": {"tech": [c["name"] for c in cands], "webserver": None, "status_code": 200} if cands else None}
 
 
-def _fake_wafw00f_scan(url: str, *, timeout_s: float = 75.0) -> dict:
+def _fake_wafw00f_scan(url: str, *, timeout_s: float = 75.0, proxy_url: str | None = None) -> dict:
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
@@ -679,7 +679,7 @@ def _fake_probe_protocols(host: str, port: int = 443) -> list[dict]:
     ]
 
 
-def _fake_check_hsts(host: str, port: int = 443) -> dict:
+def _fake_check_hsts(host: str, port: int = 443, *, target=None) -> dict:
     if host in ("example.com", "api.example.com"):
         return {"hsts": False, "header": None, "status": 200, "error": None}
     if host == "www.example.com":
@@ -689,7 +689,8 @@ def _fake_check_hsts(host: str, port: int = 443) -> dict:
     return {"hsts": True, "header": "max-age=31536000", "status": 200, "error": None}
 
 
-def _fake_run_testssl(host: str, port: int = 443, *, timeout_s: float = 150.0) -> dict:
+def _fake_run_testssl(host: str, port: int = 443, *, timeout_s: float = 150.0,
+                      resolved_ip: str | None = None) -> dict:
     if host == "example.com":
         return {"tool": "testssl.sh", "installed": True, "ok": True,
                 "issues": [
@@ -752,6 +753,7 @@ def offline_phase5(monkeypatch):
     monkeypatch.setattr(_tls_mod, "probe_protocols", _fake_probe_protocols)
     monkeypatch.setattr(_tls_mod, "check_hsts", _fake_check_hsts)
     monkeypatch.setattr(_tls_mod, "run_testssl", _fake_run_testssl)
+    monkeypatch.setattr(_tls_mod, "resolve_apex_target", lambda host: (["192.0.2.10"], None))
     monkeypatch.setattr(_email_mod, "dns_lookup", _fake_email_dns_lookup)
 
 

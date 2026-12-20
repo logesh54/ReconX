@@ -101,10 +101,17 @@ def tools_manifest() -> Path:
 
 
 def ensure_data_dirs() -> None:
-    """Create the mutable data directories (idempotent)."""
+    """Create the mutable data directories and keep them owner-only (contains secrets/reports)."""
     for d in (data_dir(), logs_dir(), reports_dir(), backups_dir(), run_dir()):
         d.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(data_dir(), 0o755)
-    except OSError:
-        pass
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+    # Config may hold future secrets; tighten an existing config directory too (never create it here).
+    cfg = config_dir()
+    if cfg.is_dir():
+        try:
+            os.chmod(cfg, 0o700)
+        except OSError:
+            pass

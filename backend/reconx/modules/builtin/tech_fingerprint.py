@@ -277,7 +277,10 @@ def _tool_env() -> dict[str, str]:
     import os
     from pathlib import Path
 
-    env = dict(os.environ)
+    # Drop proxy variables so pinned tools cannot be routed through an env proxy; target access
+    # goes through web_utils.pinned_proxy (scope + public-address enforcement).
+    env = {k: v for k, v in os.environ.items()
+           if k.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
     extra = str(Path.home() / "go" / "bin")
     if extra not in env.get("PATH", "").split(os.sep if os.sep == ":" else ":"):
         env["PATH"] = env.get("PATH", "") + ":" + extra
@@ -353,13 +356,22 @@ def parse_whatweb_json(text: str) -> list[dict[str, Any]]:
     return out
 
 
-def whatweb_scan(url: str, *, timeout_s: float = WHATWEB_TIMEOUT_S) -> dict[str, Any]:
-    """Run WhatWeb if installed. Returns dict(url, ok, candidates, error, raw_plugins)."""
+def whatweb_scan(url: str, *, timeout_s: float = WHATWEB_TIMEOUT_S,
+                  proxy_url: str | None = None) -> dict[str, Any]:
+    """Run WhatWeb if installed. Returns dict(url, ok, candidates, error, raw_plugins).
+
+    `proxy_url` should be the loopback scope-pinning proxy from web_utils.pinned_proxy:
+    WhatWeb then resolves/connects through it and redirects stay in scope.
+    """
     tool = tools_mod.find_tool("whatweb")
     if not tool or not tool.get("available") or not tool.get("path"):
         return {"tool": "whatweb", "url": url, "ok": False, "candidates": [], "error": "not installed",
                 "raw": None}
-    argv = [str(tool["path"]), "--color=never", "--log-json=-", "--quiet", url]
+    argv = [str(tool["path"]), "--color=never", "--log-json=-", "--quiet",
+            "--follow-redirect=never"]
+    if proxy_url:
+        argv += ["--proxy", proxy_url.removeprefix("http://").rstrip("/")]
+    argv.append(url)
     out, err, rc, timed_out = _run_binary(argv, timeout_s)
     cands = parse_whatweb_json(out)
     error = None
@@ -403,13 +415,16 @@ def parse_httpx_cli_json(text: str) -> dict[str, Any]:
     return {"tech": tech, "webserver": webserver, "status_code": status_code}
 
 
-def httpx_cli_scan(url: str, *, timeout_s: float = HTTPX_CLI_TIMEOUT_S) -> dict[str, Any]:
+def httpx_cli_scan(url: str, *, timeout_s: float = HTTPX_CLI_TIMEOUT_S,
+                   proxy_url: str | None = None) -> dict[str, Any]:
     """Run ProjectDiscovery httpx (`-tech-detect`) if installed."""
     tool = tools_mod.find_tool("httpx")
     if not tool or not tool.get("available") or not tool.get("path"):
         return {"tool": "httpx", "url": url, "ok": False, "candidates": [], "error": "not installed", "raw": None}
     argv = [str(tool["path"]), "-u", url, "-json", "-tech-detect", "-silent", "-no-color",
             "-timeout", "10", "-retries", "0"]
+    if proxy_url:
+        argv += ["-http-proxy", proxy_url]
     out, err, rc, timed_out = _run_binary(argv, timeout_s)
     parsed = parse_httpx_cli_json(out)
     cands: list[dict[str, Any]] = []
@@ -479,7 +494,7 @@ def _primary_url(host: str, probe_map: dict[str, dict[str, Any]]) -> str:
             return str(https["final_url"])
         if rec.get("http_available") and http.get("final_url"):
             return str(http["final_url"])
-    return f"https://{host}/"
+    return f"https://{web.host_for_url(host)}/"
 
 
 def _http_probe_map(db, scan_id: int) -> dict[str, dict[str, Any]]:
@@ -535,7 +550,8 @@ def run(ctx: ModuleContext) -> ModuleResult:
             ))
 
         if idx < MAX_TOOL_URLS:
-            ww = whatweb_scan(url)
+            with web.pinned_proxy(ctx.target) as _proxy:
+                ww = whatweb_scan(url, proxy_url=_proxy)
             if ww.get("error") and ww["error"] != "not installed":
                 tool_errors.append(f"whatweb {url}: {ww['error']}")
             if ww.get("error") != "not installed":
@@ -550,7 +566,8 @@ def run(ctx: ModuleContext) -> ModuleResult:
                 evidence_count += 1
                 candidates.extend(ww.get("candidates") or [])
 
-            hx = httpx_cli_scan(url)
+            with web.pinned_proxy(ctx.target) as _proxy:
+                hx = httpx_cli_scan(url, proxy_url=_proxy)
             if hx.get("error") and hx["error"] != "not installed":
                 tool_errors.append(f"httpx {url}: {hx['error']}")
             if hx.get("error") != "not installed":

@@ -75,6 +75,8 @@ function CountChip({ sign, n, tone }: { sign: string; n: number; tone: string })
 function CategoryCard({ name, label, cat }: { name: string; label: string; cat: CompareCategory }) {
   const { added, removed, changed, counts } = cat;
   const noChange = counts.added + counts.removed + counts.changed === 0;
+  const notComparable = cat.status === "not_comparable";
+  const partial = cat.status === "partial";
   return (
     <div className="card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
@@ -83,11 +85,29 @@ function CategoryCard({ name, label, cat }: { name: string; label: string; cat: 
           <CountChip sign="+" n={counts.added} tone="border-emerald-500/40 bg-emerald-500/10 text-emerald-300" />
           <CountChip sign="−" n={counts.removed} tone="border-red-500/40 bg-red-500/10 text-red-300" />
           <CountChip sign="~" n={counts.changed} tone="border-amber-500/40 bg-amber-500/10 text-amber-300" />
-          {noChange && <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-500">no changes</span>}
+          {notComparable ? (
+            <span className="chip border-slate-500/50 bg-slate-500/10 text-[11px] text-slate-300">not compared</span>
+          ) : partial ? (
+            <span className="chip border-slate-500/50 bg-slate-500/10 text-[11px] text-slate-300">partial · shared modules</span>
+          ) : noChange ? (
+            <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-500">no changes</span>
+          ) : null}
         </div>
       </div>
-      {!noChange && (
+      {notComparable ? (
+        <div className="px-5 py-4 text-[12px] text-slate-400">
+          <div className="font-medium text-slate-300">Not compared — missing collection on one side.</div>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {cat.coverage?.reason ?? "This category was not collected by both scans; missing data is not treated as a removal."}
+          </p>
+        </div>
+      ) : (!noChange || partial) && (
         <div className="space-y-4 px-5 py-4">
+          {partial && cat.coverage?.reason && (
+            <p className="rounded border border-line bg-navy-950/50 px-3 py-2 text-[11px] text-slate-400">
+              {cat.coverage.reason}
+            </p>
+          )}
           {added.length > 0 && (
             <div>
               <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-400">
@@ -242,8 +262,9 @@ export default function ComparePage() {
           </button>
         </div>
         <p className="mt-2 text-[11px] text-slate-500">
-          Both scans must be completed and share the same target. Categories with no collected rows on either scan show
-          “no changes”.
+          Both scans must be completed and share the same target. Categories whose module did not complete in
+          both scans are marked <span className="text-slate-400">not compared</span> — missing data is never
+          treated as a removal; changed DNS values/TTLs are not security vulnerabilities.
         </p>
       </div>
 
@@ -291,6 +312,24 @@ export default function ComparePage() {
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {(cmp.summary.not_comparable?.length ?? 0) > 0 && (
+            <div className="card mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border border-line px-4 py-3 text-[12px] text-slate-400">
+              <span className="font-semibold text-slate-300">Not compared</span>
+              <span>
+                {cmp.summary.not_comparable
+                  ?.map((n) => CATEGORY_LABELS.find(([key]) => key === n)?.[1] ?? n)
+                  .join(", ")}
+              </span>
+              <span className="text-[11px] text-slate-500">— module not collected by both scans; missing data is not a removal.</span>
+            </div>
+          )}
+          {(cmp.summary.partial?.length ?? 0) > 0 && (
+            <div className="mt-3 text-[11px] text-slate-500">
+              Partial comparison (shared completed modules only):{" "}
+              {cmp.summary.partial?.map((n) => CATEGORY_LABELS.find(([key]) => key === n)?.[1] ?? n).join(", ")}
             </div>
           )}
 

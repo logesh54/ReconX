@@ -142,6 +142,8 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
     assert (data / "reconx.db").is_file()
     for sub in ("logs", "reports", "backups", "run"):
         assert (data / sub).is_dir()
+    for d in (data, data / "logs", data / "reports", data / "backups", data / "run", cfg):
+        assert oct(d.stat().st_mode)[-3:] == "700", (d, oct(d.stat().st_mode))
 
     con = sqlite3.connect(data / "reconx.db")
     try:

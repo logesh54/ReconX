@@ -184,12 +184,13 @@ def test_run_testssl_success_and_argv(monkeypatch):
     monkeypatch.setattr(tls.tools_mod, "find_tool",
                         lambda name: {"name": name, "available": True, "path": "/opt/reconx/tools/testssl"})
     monkeypatch.setattr(tls.subprocess, "run", fake_run)
-    out = run_testssl("example.com", 443, timeout_s=42.0)
+    out = run_testssl("example.com", 443, timeout_s=42.0, resolved_ip="192.0.2.10")
     argv = captured["argv"]
     assert argv[:2] == ["/opt/reconx/tools/testssl", "--quiet"]
     assert argv[-1] == "example.com:443"
-    for flag in ("--jsonfile", "--protocols", "--headers", "--server-defaults"):
+    for flag in ("--jsonfile", "--protocols", "--headers", "--server-defaults", "--ip"):
         assert flag in argv
+    assert argv[argv.index("--ip") + 1] == "192.0.2.10"
     assert argv[argv.index("--color") + 1] == "0"
     assert captured["timeout"] == 42.0
     assert out["installed"] is True and out["ok"] is True
@@ -207,14 +208,14 @@ def test_run_testssl_timeout_and_missing_json(monkeypatch):
         raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
 
     monkeypatch.setattr(tls.subprocess, "run", timeout_run)
-    out = run_testssl("example.com", timeout_s=10.0)
+    out = run_testssl("example.com", timeout_s=10.0, resolved_ip="192.0.2.10")
     assert out["ok"] is False and "timed out" in out["error"] and out["issues"] == []
 
     def no_file_run(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 1, "", "boom: bad host")
 
     monkeypatch.setattr(tls.subprocess, "run", no_file_run)
-    out2 = run_testssl("example.com")
+    out2 = run_testssl("example.com", resolved_ip="192.0.2.10")
     assert out2["ok"] is False and "no JSON output" in out2["error"] and "boom: bad host" in out2["error"]
 
 

@@ -125,7 +125,9 @@ def _run_binary(argv: list[str], timeout_s: float) -> tuple[str, str, int | None
     import os
     from pathlib import Path
 
-    env = dict(os.environ)
+    # Drop env proxy variables: target access must go through web_utils.pinned_proxy only.
+    env = {k: v for k, v in os.environ.items()
+           if k.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
     extra = str(Path.home() / "go" / "bin")
     if extra not in env.get("PATH", "").split(":"):
         env["PATH"] = env.get("PATH", "") + ":" + extra
@@ -142,13 +144,21 @@ def _run_binary(argv: list[str], timeout_s: float) -> tuple[str, str, int | None
     return proc.stdout or "", proc.stderr or "", proc.returncode, False
 
 
-def wafw00f_scan(url: str, *, timeout_s: float = WAFW00F_TIMEOUT_S) -> dict[str, Any]:
-    """Run wafw00f against one URL. Never raises; failures are reported in the result."""
+def wafw00f_scan(url: str, *, timeout_s: float = WAFW00F_TIMEOUT_S,
+                 proxy_url: str | None = None) -> dict[str, Any]:
+    """Run wafw00f against one URL. Never raises; failures are reported in the result.
+
+    `proxy_url` should come from web_utils.pinned_proxy (scope + public-address pinning,
+    redirects disabled).
+    """
     tool = tools_mod.find_tool("wafw00f")
     if not tool or not tool.get("available") or not tool.get("path"):
         return {"tool": "wafw00f", "url": url, "installed": False, "ok": False,
                 "entries": [], "error": "not installed"}
-    argv = [str(tool["path"]), "--no-colors", "-o", "-", "-f", "json", url]
+    argv = [str(tool["path"]), "--no-colors", "-r", "-o", "-", "-f", "json"]
+    if proxy_url:
+        argv += ["-p", proxy_url]
+    argv.append(url)
     out, err, rc, timed_out = _run_binary(argv, timeout_s)
     entries = parse_wafw00f_output(out)
     error = None
@@ -206,7 +216,7 @@ def _url_for(host: str, probe_map: dict[str, dict[str, Any]]) -> str:
             return str(https["final_url"])
         if rec.get("http_available") and http.get("final_url"):
             return str(http["final_url"])
-    return f"https://{host}/"
+    return f"https://{web.host_for_url(host)}/"
 
 
 def _headers_for(host: str, probe_map: dict[str, dict[str, Any]]) -> dict[str, str]:
@@ -238,7 +248,8 @@ def run(ctx: ModuleContext) -> ModuleResult:
     for host in hosts:
         url = _url_for(host, probe_map)
         try:
-            ww = wafw00f_scan(url)
+            with web.pinned_proxy(ctx.target) as _proxy:
+                ww = wafw00f_scan(url, proxy_url=_proxy)
         except Exception as exc:  # tool wrapper must never crash the module
             ww = {"tool": "wafw00f", "url": url, "installed": True, "ok": False,
                   "entries": [], "error": f"{type(exc).__name__}: {exc}"}

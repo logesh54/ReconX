@@ -131,7 +131,8 @@ def test_wafw00f_scan_missing_and_runs(monkeypatch):
     res = REAL_WAF_WAFW00F_SCAN("https://example.com/")
     assert res["installed"] is True and res["ok"] is True and res["error"] is None
     assert res["entries"][0]["firewall"] == "Cloudflare"
-    assert calls[0][0] == ["/tools/wafw00f", "--no-colors", "-o", "-", "-f", "json", "https://example.com/"]
+    assert calls[0][0] == [f"/tools/wafw00f", "--no-colors", "-r", "-o", "-", "-f", "json",
+                           "https://example.com/"]
     assert calls[0][1] == waf.WAFW00F_TIMEOUT_S
 
     monkeypatch.setattr(waf, "_run_binary", lambda argv, t: ("", "", 0, False))

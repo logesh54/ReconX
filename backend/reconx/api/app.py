@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlsplit
 
 from .. import APP_NAME, __version__
-from ..config import AppConfig, is_loopback_host, load_config
+from ..config import AppConfig, load_config
 from ..core import settings as settings_mod
 from ..core.orchestrator import Orchestrator
 from ..db.base import make_engine, make_session_factory
@@ -119,11 +119,8 @@ def create_app(
     if allowed_hosts is not None:
         allow_hosts = {h.lower() for h in allowed_hosts}
     else:
+        # Loopback-only by design: the dashboard is unauthenticated.
         allow_hosts = set(LOCAL_HOSTNAMES)
-        if is_loopback_host(cfg.host):
-            allow_hosts.add(cfg.host.lower())
-        else:
-            allow_hosts.add(cfg.host.lower())  # explicit opt-in non-loopback config
     origin_hosts = {h.strip("[]") for h in allow_hosts}
     buckets: dict[str, deque[float]] = {}
 
@@ -137,9 +134,17 @@ def create_app(
                                     "message": "Request Host header is not allowed (DNS rebinding protection)."}},
             )
         if request.method in MUTATING:
-            origin = request.headers.get("origin")
-            if origin and origin != "null":
-                if (urlsplit(origin).hostname or "").lower() not in origin_hosts:
+            origin = (request.headers.get("origin") or "").strip()
+            if origin:
+                # An opaque ("null") origin comes from sandboxed iframes/data: pages; reject it
+                # just like any other foreign origin so browser CSRF cannot reach localhost.
+                try:
+                    parsed_origin = urlsplit(origin)
+                    origin_host = (parsed_origin.hostname or "").lower()
+                    origin_scheme = parsed_origin.scheme.lower()
+                except ValueError:
+                    origin_host, origin_scheme = "", ""
+                if origin.lower() == "null" or origin_scheme not in ("http", "https") or origin_host not in origin_hosts:
                     return JSONResponse(
                         status_code=403,
                         content={"detail": {"code": "invalid_origin",

@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .. import __version__
-from ..config import AppConfig, load_config
+from ..config import AppConfig, is_loopback_host, load_config
 from ..paths import (
     app_root,
     backups_dir,
@@ -379,6 +379,11 @@ def start_backend(opts: StartOptions | None = None, *, quiet: bool = False) -> d
     """Start the backend (idempotent). Returns the state dict."""
     opts = opts or StartOptions()
     cfg = load_config()
+    if not is_loopback_host(cfg.host):
+        raise LauncherError(
+            f"Refusing to bind non-loopback host {cfg.host!r}: ReconX has no authentication and "
+            "is loopback-only. Set [server].host = \"127.0.0.1\" (or localhost) in config.toml."
+        )
     ensure_data_dirs()
     with _locked():
         state, status = _read_state()

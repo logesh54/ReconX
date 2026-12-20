@@ -25,6 +25,7 @@ import httpx
 from ... import __version__
 from ...db.models import Domain, utcnow
 from ...paths import cache_dir
+from .. import web_utils as web
 from ..base import ModuleContext, ModuleResult, ModuleSpec
 from ..registry import register
 
@@ -139,36 +140,32 @@ def fetch_rdap_domain(domain: str, *, client: httpx.Client | None = None,
         urls.append(f"{base}domain/{domain}")
     urls.append(RDAP_FALLBACK_TEMPLATE.format(domain=domain))
 
-    own_client = client is None
-    http = client or httpx.Client(
-        timeout=HTTP_TIMEOUT, follow_redirects=True,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/rdap+json"},
-    )
-    try:
-        last: RdapResult | None = None
-        for url in urls:
+    last: RdapResult | None = None
+    for url in urls:
+        try:
+            if client is not None:
+                resp = client.get(url)
+            else:
+                resp = web.public_get(url, headers={"User-Agent": USER_AGENT,
+                                                    "Accept": "application/rdap+json"},
+                                      timeout=HTTP_TIMEOUT)
+        except (httpx.HTTPError, web.ExternalFetchError) as exc:
+            last = RdapResult(status=0, url=url, error=f"{type(exc).__name__}: {exc}"[:200])
+            continue
+        if resp.status_code == 200:
             try:
-                resp = http.get(url)
-            except httpx.HTTPError as exc:
-                last = RdapResult(status=0, url=url, error=f"{type(exc).__name__}: {exc}")
+                data = resp.json()
+            except ValueError:
+                last = RdapResult(status=200, url=str(resp.url), error="RDAP response was not JSON")
                 continue
-            if resp.status_code == 200:
-                try:
-                    data = resp.json()
-                except ValueError:
-                    last = RdapResult(status=200, url=str(resp.url), error="RDAP response was not JSON")
-                    continue
-                if isinstance(data, dict):
-                    return RdapResult(status=200, url=str(resp.url), data=data)
-                last = RdapResult(status=200, url=str(resp.url), error="unexpected RDAP payload shape")
-                continue
-            last = RdapResult(status=resp.status_code, url=str(resp.url), error=f"HTTP {resp.status_code}")
-            if resp.status_code == 404:
-                return last  # authoritative "not found" - no point trying another endpoint
-        return last or RdapResult(status=0, url=urls[-1], error="no RDAP endpoint available")
-    finally:
-        if own_client:
-            http.close()
+            if isinstance(data, dict):
+                return RdapResult(status=200, url=str(resp.url), data=data)
+            last = RdapResult(status=200, url=str(resp.url), error="unexpected RDAP payload shape")
+            continue
+        last = RdapResult(status=resp.status_code, url=str(resp.url), error=f"HTTP {resp.status_code}")
+        if resp.status_code == 404:
+            return last  # authoritative "not found" - no point trying another endpoint
+    return last or RdapResult(status=0, url=urls[-1], error="no RDAP endpoint available")
 
 
 def _vcard_fn(entity: dict) -> str | None:

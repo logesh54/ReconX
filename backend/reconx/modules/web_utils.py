@@ -16,16 +16,23 @@ Safety model (SSRF / scope / rebinding):
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import logging
 import re
+import select as select_mod
 import socket
+import socketserver
+import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
 
 from .. import __version__
+from ..core.validation import is_public_ip
 from ..db.models import Subdomain
 
 log = logging.getLogger("reconx.modules.web_utils")
@@ -163,13 +170,132 @@ def summarize_headers(headers: dict[str, str], *, limit: int = 4000) -> dict[str
 
 
 # --------------------------------------------------------------------------- HTTP probing
+def host_for_url(host: str) -> str:
+    """Bracket IPv6 literals when placing them into a URL authority."""
+    h = (host or "").strip()
+    if ":" in h and not h.startswith("["):
+        return f"[{h}]"
+    return h
+
+
+def _host_header_for(parsed: httpx.URL) -> str:
+    """Host header for a pinned request (original hostname + non-default port)."""
+    host = parsed.host or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    default_port = 443 if parsed.scheme == "https" else 80
+    if parsed.port is not None and parsed.port != default_port:
+        host = f"{host}:{parsed.port}"
+    return host
+
+
+class ExternalFetchError(RuntimeError):
+    """Raised when an external (non-target) API request would leave public unicast space."""
+
+
+class ExternalResponse:
+    """Bounded view of an httpx response with the logical (unpinned) final URL."""
+
+    def __init__(self, response: httpx.Response, url: str):
+        self._response = response
+        self.url = url
+
+    @property
+    def status_code(self) -> int:
+        return self._response.status_code
+
+    @property
+    def headers(self):
+        return self._response.headers
+
+    @property
+    def content(self) -> bytes:
+        return self._response.content
+
+    @property
+    def text(self) -> str:
+        return self._response.text
+
+    def json(self):
+        return self._response.json()
+
+
+def _resolve_public_host(host: str) -> tuple[list[str], str | None]:
+    """Resolve an external API host and require every address to be global unicast."""
+    host = (host or "").strip().lower().rstrip(".")
+    if not host or len(host) > 253 or any(ch in host for ch in " /@?#[]'\"\\"):
+        return [], "invalid host"
+    ips: list[str]
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        except socket.gaierror as exc:
+            return [], f"DNS resolution failed: {exc}"[:160]
+        except OSError as exc:
+            return [], f"resolve error: {type(exc).__name__}: {exc}"[:160]
+        ips = sorted({str(info[4][0]) for info in infos if info and len(info) >= 5})
+    else:
+        ips = [host]
+    if not ips:
+        return [], "no addresses resolved"
+    for ip in ips:
+        if not is_public_ip(str(ip)):
+            return [], f"blocked non-public address {ip}"
+    return list(ips), None
+
+
 def _new_client(timeout: float) -> httpx.Client:
     return httpx.Client(
         verify=False,  # certificate validity is analysed by tls_analysis, not here
         timeout=timeout,
         follow_redirects=False,
+        trust_env=False,  # never route pinned probes through env-configured proxies
         headers={"User-Agent": DEFAULT_UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"},
     )
+
+
+def public_get(url: str, *, headers: dict[str, str] | None = None, timeout: float = 10.0,
+               max_redirects: int = 3, transport: httpx.BaseTransport | None = None) -> ExternalResponse:
+    """GET an external API URL, pinning every hop to a vetted public IP.
+
+    Redirects are followed manually and only to resolved public unicast addresses
+    (private, loopback, link-local, ULA, CGNAT and cloud metadata endpoints are
+    refused, so a malicious registry/RDAP redirect cannot reach internal services).
+    """
+    own_client = httpx.Client(
+        timeout=timeout, follow_redirects=False, trust_env=False,
+        verify=True, transport=transport,
+        headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"},
+    )
+    try:
+        current = str(httpx.URL(url))
+        for hop in range(max_redirects + 1):
+            parsed = httpx.URL(current)
+            if parsed.scheme not in ("http", "https") or not parsed.host:
+                raise ExternalFetchError(f"unsupported external URL: {current[:160]}")
+            ips, err = _resolve_public_host(parsed.host)
+            if err or not ips:
+                raise ExternalFetchError(f"blocked external request to {parsed.host}: {err}")
+            request_url = parsed.copy_with(host=ips[0])
+            hop_headers = {**(headers or {}), "Host": _host_header_for(parsed)}
+            extensions = {"sni_hostname": parsed.host} if parsed.scheme == "https" else None
+            resp = own_client.get(request_url, headers=hop_headers, extensions=extensions)
+            location = resp.headers.get("location")
+            if resp.status_code in _REDIRECT_CODES and location:
+                if hop >= max_redirects:
+                    raise ExternalFetchError(f"too many redirects (max {max_redirects})")
+                try:
+                    nxt = parsed.join(location)
+                except (httpx.InvalidURL, ValueError) as exc:
+                    raise ExternalFetchError("invalid redirect location") from exc
+                current = str(nxt)
+                continue
+            return ExternalResponse(resp, current)
+        raise ExternalFetchError(f"too many redirects (max {max_redirects})")
+    finally:
+        own_client.close()
 
 
 def probe_url(url: str, *, target, client: httpx.Client | None = None,
@@ -194,7 +320,15 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
             except httpx.InvalidURL:
                 result["error"] = "invalid URL"
                 break
-            host = parsed.host
+            host = parsed.host or ""
+            if parsed.scheme not in ("http", "https"):
+                msg = f"unsupported URL scheme: {parsed.scheme or 'none'}"
+                if hop == 0:
+                    result["error"] = msg
+                else:
+                    result["redirect_blocked"] = msg
+                    result["final_url"] = current
+                break
             if not host or not host_in_scope(host, target):
                 if hop == 0:
                     result["error"] = f"out-of-scope host: {host}"
@@ -202,16 +336,22 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
                     result["redirect_blocked"] = f"redirect to out-of-scope host {host} not followed"
                     result["final_url"] = current
                 break
-            _ips, err = safe_resolve_ips(host)
-            if err:
+            ips, err = safe_resolve_ips(host)
+            if err or not ips:
+                err = err or "no addresses resolved"
                 if hop == 0:
                     result["error"] = err
                 else:
                     result["redirect_blocked"] = f"redirect blocked: {err}"
                     result["final_url"] = current
                 break
+            # Connect to the vetted IP literal with Host header + SNI preserved. httpx must not
+            # resolve the hostname again (prevents DNS-rebinding TOCTOU / SSRF).
+            request_url = parsed.copy_with(host=ips[0])
+            hop_headers = {**req_headers, "Host": _host_header_for(parsed)}
+            extensions = {"sni_hostname": host} if parsed.scheme == "https" else None
             try:
-                resp = cl.get(current, headers=req_headers)
+                resp = cl.get(request_url, headers=hop_headers, extensions=extensions)
             except httpx.HTTPError as exc:
                 result["error"] = f"{type(exc).__name__}: {exc}"[:200]
                 break
@@ -225,16 +365,17 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
             result["redirect_chain"].append({"url": current, "status": resp.status_code, "location": location})
             if follow and resp.status_code in _REDIRECT_CODES and location:
                 try:
-                    nxt = str(resp.url.join(location))
-                except httpx.InvalidURL:
-                    nxt = ""
+                    nxt_url = parsed.join(location)
+                    nxt = str(nxt_url)
+                    nxt_host = nxt_url.host or ""
+                except (httpx.InvalidURL, ValueError):
+                    nxt, nxt_host = "", ""
                 if not nxt:
                     result.update(status=resp.status_code, headers=summarize_headers(headers),
                                   set_cookies=list(raw_cookies),
                                   server=headers.get("server"), content_type=headers.get("content-type"),
                                   body_bytes=len(body), final_url=current)
                     break
-                nxt_host = httpx.URL(nxt).host
                 if not host_in_scope(nxt_host, target):
                     result.update(status=resp.status_code, headers=summarize_headers(headers),
                                   set_cookies=list(raw_cookies),
@@ -278,8 +419,8 @@ def probe_host(host: str, *, target, client: httpx.Client | None = None) -> dict
     own = client is None
     cl = client or _new_client(HTTP_TIMEOUT_S)
     try:
-        https = probe_url(f"https://{host}/", target=target, client=cl)
-        http = probe_url(f"http://{host}/", target=target, client=cl)
+        https = probe_url(f"https://{host_for_url(host)}/", target=target, client=cl)
+        http = probe_url(f"http://{host_for_url(host)}/", target=target, client=cl)
     finally:
         if own:
             cl.close()
@@ -328,3 +469,221 @@ def set_cookie_list(resp: httpx.Response) -> list[str]:
         return list(resp.headers.get_list("set-cookie"))
     except Exception:  # pragma: no cover - defensive
         return []
+
+
+# --------------------------------------------------------------------------- local scope-pinning proxy
+# External CLI tools (whatweb, wafw00f, ProjectDiscovery httpx) resolve hostnames themselves and can
+# follow redirects. They are pointed at this short-lived loopback proxy instead of at the target:
+# every CONNECT / absolute-HTTP request is scope-checked and resolved here, and the upstream socket
+# is opened to the vetted IP literal only (no second DNS lookup, so DNS rebinding fails).
+_PROXY_HEADER_LIMIT = 65536
+_PROXY_IDLE_S = 20.0
+
+
+class _ProxyDenied(Exception):
+    pass
+
+
+def _split_host_port(authority: str, default_port: int) -> tuple[str, int]:
+    authority = (authority or "").strip()
+    if not authority:
+        raise ValueError("empty authority")
+    if authority.startswith("["):
+        end = authority.find("]")
+        if end < 0:
+            raise ValueError("invalid IPv6 authority")
+        host = authority[1:end]
+        rest = authority[end + 1:]
+        if rest.startswith(":"):
+            port = int(rest[1:])
+        elif rest:
+            raise ValueError("invalid IPv6 authority")
+        else:
+            port = default_port
+    elif authority.count(":") == 1:
+        host, port_text = authority.rsplit(":", 1)
+        port = int(port_text)
+    else:
+        host, port = authority, default_port
+    host = host.strip().lower().rstrip(".")
+    if not host or not (1 <= port <= 65535):
+        raise ValueError("invalid host or port")
+    return host, port
+
+
+def _recv_until(sock: socket.socket, marker: bytes, limit: int = _PROXY_HEADER_LIMIT) -> tuple[bytes, bytes]:
+    buf = b""
+    while marker not in buf:
+        chunk = sock.recv(8192)
+        if not chunk:
+            return buf, b""
+        buf += chunk
+        if len(buf) > limit:
+            raise ValueError("header too large")
+    head, rest = buf.split(marker, 1)
+    return head, rest
+
+
+def _proxy_authorize(authority_host: str, port: int, target: Any) -> tuple[str, str, int]:
+    host = (authority_host or "").strip().lower().rstrip(".")
+    if not host or not host_in_scope(host, target):
+        raise _ProxyDenied(f"out-of-scope host: {host}")
+    ips, err = safe_resolve_ips(host)
+    if err or not ips:
+        raise _ProxyDenied(err or "no addresses resolved")
+    return ips[0], host, port
+
+
+class _ScopeProxyHandler(socketserver.BaseRequestHandler):
+    def _send_error(self, code: int, message: str) -> None:
+        reason = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 502: "Bad Gateway"}.get(code, "Error")
+        body = (message or reason).encode("utf-8", "replace")[:300]
+        self.request.sendall(
+            f"HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n"
+            "Connection: close\r\n\r\n".encode("ascii") + body
+        )
+
+    def _relay(self, client: socket.socket, upstream: socket.socket, initial: bytes = b"") -> None:
+        if initial:
+            upstream.sendall(initial)
+        sockets = [client, upstream]
+        try:
+            while True:
+                readable, _, _ = select_mod.select(sockets, [], [], _PROXY_IDLE_S)
+                if not readable:
+                    break
+                for sock in readable:
+                    data = sock.recv(65536)
+                    if not data:
+                        return
+                    (upstream if sock is client else client).sendall(data)
+        finally:
+            upstream.close()
+
+    def _pipe_response(self, upstream: socket.socket, client: socket.socket) -> None:
+        while True:
+            readable, _, _ = select_mod.select([upstream], [], [], _PROXY_IDLE_S)
+            if not readable:
+                break
+            data = upstream.recv(65536)
+            if not data:
+                break
+            client.sendall(data)
+
+    def handle(self) -> None:
+        sock: socket.socket = self.request
+        target = getattr(self.server, "target", None)
+        if target is None:
+            return
+        sock.settimeout(_PROXY_IDLE_S)
+        try:
+            head, leftover = _recv_until(sock, b"\r\n\r\n")
+        except Exception:
+            return
+        if not head:
+            return
+        lines = head.split(b"\r\n")
+        try:
+            method, request_target, version = lines[0].decode("latin-1").split(" ", 2)
+        except ValueError:
+            try:
+                self._send_error(400, "Malformed proxy request")
+            except Exception:
+                pass
+            return
+        headers = lines[1:]
+        try:
+            if method.upper() == "CONNECT":
+                host, port = _split_host_port(request_target, 443)
+                ip, _host, port = _proxy_authorize(host, port, target)
+                upstream = socket.create_connection((ip, port), timeout=_PROXY_IDLE_S)
+                sock.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                self._relay(sock, upstream, leftover)
+                return
+            if method.upper() in ("GET", "HEAD", "POST", "OPTIONS"):
+                if not request_target.lower().startswith("http://"):
+                    self._send_error(400, "Proxy accepts absolute http:// requests only")
+                    return
+                parsed = urlsplit(request_target)
+                host = (parsed.hostname or "").strip().lower()
+                try:
+                    port = parsed.port or 80
+                except ValueError:
+                    raise _ProxyDenied("invalid port") from None
+                ip, _host, port = _proxy_authorize(host, port, target)
+                path = parsed.path or "/"
+                if parsed.query:
+                    path += "?" + parsed.query
+                out_headers: list[bytes] = []
+                has_host = False
+                content_length = 0
+                for line in headers:
+                    low = line.lower()
+                    if low.startswith(b"proxy-") or low.startswith(b"connection:"):
+                        continue
+                    if low.startswith(b"host:"):
+                        has_host = True
+                    if low.startswith(b"content-length:"):
+                        try:
+                            content_length = max(0, int(line.split(b":", 1)[1].strip()))
+                        except ValueError:
+                            content_length = 0
+                    out_headers.append(line)
+                if not has_host:
+                    host_text = f"[{host}]" if ":" in host else host
+                    if port != 80:
+                        host_text += f":{port}"
+                    out_headers.insert(0, f"Host: {host_text}".encode("latin-1"))
+                out_headers.append(b"Connection: close")
+                raw_request = (f"{method} {path} {version}\r\n".encode("latin-1")
+                               + b"\r\n".join(out_headers) + b"\r\n\r\n")
+                body = b""
+                if content_length > 0:
+                    while len(leftover) < content_length:
+                        chunk = sock.recv(65536)
+                        if not chunk:
+                            break
+                        leftover += chunk
+                    body = leftover[: min(content_length, 1_048_576)]
+                upstream = socket.create_connection((ip, port), timeout=_PROXY_IDLE_S)
+                try:
+                    upstream.sendall(raw_request + body)
+                    self._pipe_response(upstream, sock)
+                finally:
+                    upstream.close()
+                return
+            self._send_error(405, "Method not allowed")
+        except _ProxyDenied as exc:
+            try:
+                self._send_error(403, str(exc))
+            except Exception:
+                pass
+        except Exception:
+            try:
+                self._send_error(502, "Upstream connection failed")
+            except Exception:
+                pass
+
+
+class _ScopeProxyServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, target: Any):
+        super().__init__(("127.0.0.1", 0), _ScopeProxyHandler)
+        self.target = target
+
+
+@contextlib.contextmanager
+def pinned_proxy(target: Any):
+    """Yield a loopback proxy URL that only reaches in-scope, public-resolved target hosts."""
+    server = _ScopeProxyServer(target)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
+                              name="reconx-scope-proxy", daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)

@@ -15,7 +15,7 @@
 #   --quiet                  only warnings/errors and the final summary
 set -Eeuo pipefail
 
-RECONX_VERSION="0.2.0"
+RECONX_VERSION="0.7.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 MODE="system"
@@ -265,14 +265,14 @@ fi
 # --------------------------------------------------------------------------- 6. config + data dirs
 step "Configuration and data directories"
 mkdir -p "$DATA_DIR/logs" "$DATA_DIR/reports" "$DATA_DIR/backups" "$DATA_DIR/run" "$CONFIG_DIR"
-chmod 700 "$DATA_DIR/backups" "$DATA_DIR/run" 2>/dev/null || true
+chmod 700 "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/reports" "$DATA_DIR/backups" "$DATA_DIR/run" "$CONFIG_DIR" 2>/dev/null || true
 if [[ ! -f "$CONFIG_DIR/config.toml" ]]; then
   cp "$SOURCE_DIR/config/config.example.toml" "$CONFIG_DIR/config.toml"
-  chmod 600 "$CONFIG_DIR/config.toml"
   log "Wrote config: $CONFIG_DIR/config.toml"
 else
   log "Keeping existing config: $CONFIG_DIR/config.toml"
 fi
+chmod 600 "$CONFIG_DIR/config.toml" 2>/dev/null || true
 if [[ "${EUID}" -eq 0 && "$RUN_USER" != "root" ]]; then
   chown -R "$RUN_USER":"$RUN_USER" "$DATA_DIR" "$CONFIG_DIR"
 fi

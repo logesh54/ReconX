@@ -23,10 +23,11 @@ def main(argv: list[str] | None = None) -> int:
     port = args.port or cfg.port
     if not is_loopback_host(host):
         print(
-            f"WARNING: binding ReconX to non-loopback host {host!r}. "
-            "The dashboard has no authentication - never expose it publicly.",
+            f"Error: ReconX is loopback-only (requested host {host!r}). The dashboard has no "
+            "authentication; update [server].host in config.toml to 127.0.0.1 or localhost.",
             file=sys.stderr,
         )
+        return 2
     setup_logging((args.log_level or cfg.log_level).upper())
 
     from .api.app import create_app  # imported late so logging is configured first

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -32,6 +33,7 @@ import httpx
 
 from ...db.models import TlsCertificate, utcnow
 from ...core import tools as tools_mod
+from ...core.validation import TargetValidationError, validate_target
 from ..base import ModuleContext, ModuleResult, ModuleSpec
 from ..registry import register
 from .. import web_utils as web
@@ -295,21 +297,31 @@ def probe_protocols(host: str, port: int = TLS_PORT) -> list[dict[str, Any]]:
     return out
 
 
-def check_hsts(host: str, port: int = TLS_PORT) -> dict[str, Any]:
-    """GET the root URL once (no redirects) and read Strict-Transport-Security."""
-    ips, err = web.safe_resolve_ips(host)
-    if err or not ips:
-        return {"hsts": False, "header": None, "status": None, "error": err or "unresolved"}
-    url = f"https://{host}:{port}/" if port != TLS_PORT else f"https://{host}/"
+def check_hsts(host: str, port: int = TLS_PORT, *, target: Any = None) -> dict[str, Any]:
+    """GET the root URL once (no redirects) through the pinned probe and read HSTS."""
+    if target is None:
+        try:
+            target = validate_target(host)
+        except TargetValidationError as exc:
+            return {"hsts": False, "header": None, "status": None,
+                    "error": f"invalid host: {exc.message}"[:160]}
+    url = (f"https://{web.host_for_url(host)}:{port}/" if port != TLS_PORT
+           else f"https://{web.host_for_url(host)}/")
     try:
-        with httpx.Client(verify=False, timeout=6.0, follow_redirects=False,
-                          headers={"User-Agent": web.DEFAULT_UA}) as client:
-            resp = client.get(url, headers={"Range": "bytes=0-0"})
-        val = resp.headers.get("strict-transport-security")
-        return {"hsts": bool(val), "header": val[:200] if val else None,
-                "status": resp.status_code, "error": None}
+        res = web.probe_url(url, target=target, follow=False, timeout=6.0)
     except Exception as exc:
         return {"hsts": False, "header": None, "status": None, "error": f"{type(exc).__name__}: {exc}"[:160]}
+    if res.get("error"):
+        return {"hsts": False, "header": None, "status": res.get("status"),
+                "error": str(res["error"])[:160]}
+    val = (res.get("headers") or {}).get("strict-transport-security")
+    return {"hsts": bool(val), "header": val[:200] if val else None,
+            "status": res.get("status"), "error": None}
+
+
+def resolve_apex_target(host: str) -> tuple[list[str], str | None]:
+    """Scope/public-address resolution used before launching testssl.sh."""
+    return web.safe_resolve_ips(host)
 
 
 def parse_testssl_json(text: str) -> dict[str, Any]:
@@ -364,19 +376,34 @@ def parse_testssl_json(text: str) -> dict[str, Any]:
     return {"issues": issues, "entries_total": len(entries), "severity_counts": counts}
 
 
-def run_testssl(host: str, port: int = TLS_PORT, *, timeout_s: float = TESTSSL_TIMEOUT_S) -> dict[str, Any]:
-    """Run testssl.sh (optional) with --protocols --headers --server-defaults."""
+def run_testssl(host: str, port: int = TLS_PORT, *, timeout_s: float = TESTSSL_TIMEOUT_S,
+                resolved_ip: str | None = None) -> dict[str, Any]:
+    """Run testssl.sh (optional) with --protocols --headers --server-defaults.
+
+    The host must already resolve to a public/analyzable address (`resolved_ip`, or checked
+    here); testssl is given `--ip <vetted-ip>` so it never performs its own DNS lookup.
+    """
     tool = tools_mod.find_tool("testssl")
     if not tool or not tool.get("available") or not tool.get("path"):
         return {"tool": "testssl.sh", "installed": False, "ok": False, "issues": [],
                 "entries_total": 0, "severity_counts": {}, "error": "not installed"}
-    tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
-    tmp_path = tmp.name
-    tmp.close()
-    os.unlink(tmp_path)
+    if not resolved_ip:
+        ips, err = web.safe_resolve_ips(host)
+        if err or not ips:
+            return {"tool": "testssl.sh", "installed": True, "ok": False, "issues": [],
+                    "entries_total": 0, "severity_counts": {},
+                    "error": f"scope check failed: {err or 'no public address resolved'}"}
+        resolved_ip = ips[0]
+    workdir = tempfile.mkdtemp(prefix="reconx-testssl-")
+    tmp_path = os.path.join(workdir, "testssl.json")
+    try:
+        os.chmod(workdir, 0o700)
+    except OSError:
+        pass
+    host_port = f"{web.host_for_url(host)}:{port}"
     argv = [str(tool["path"]), "--quiet", "--color", "0", "--warnings", "batch",
             "--jsonfile", tmp_path, "--protocols", "--headers", "--server-defaults",
-            f"{host}:{port}"]
+            "--ip", resolved_ip, host_port]
     try:
         try:
             proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s,
@@ -400,11 +427,7 @@ def run_testssl(host: str, port: int = TLS_PORT, *, timeout_s: float = TESTSSL_T
                 "issues": parsed["issues"], "entries_total": parsed["entries_total"],
                 "severity_counts": parsed["severity_counts"], "error": error}
     finally:
-        try:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-        except OSError:
-            pass
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- helpers for run()
@@ -537,7 +560,7 @@ def run(ctx: ModuleContext) -> ModuleResult:
                 protocols = []
                 cert_error = (cert_error + "; " if cert_error else "") + f"protocol probe failed: {type(exc).__name__}: {exc}"[:200]
             try:
-                hsts = check_hsts(host, TLS_PORT)
+                hsts = check_hsts(host, TLS_PORT, target=ctx.target)
             except Exception as exc:
                 hsts = {"hsts": False, "header": None, "status": None, "error": f"{type(exc).__name__}: {exc}"[:160]}
             cert_status = _cert_status(cert, now_dt)
@@ -633,36 +656,45 @@ def run(ctx: ModuleContext) -> ModuleResult:
     # testssl.sh runs once against the target apex host (first host)
     if hosts:
         apex = hosts[0]
-        try:
-            ts = run_testssl(apex, TLS_PORT)
-        except Exception as exc:
-            ts = {"tool": "testssl.sh", "installed": True, "ok": False, "issues": [], "entries_total": 0,
-                  "severity_counts": {}, "error": f"{type(exc).__name__}: {exc}"[:200]}
-        if ts.get("installed") is False:
-            testssl_note = "testssl.sh not installed; certificate/protocol checks only"
+        apex_ips, apex_err = resolve_apex_target(apex)
+        if apex_err or not apex_ips:
+            ts = {"tool": "testssl.sh", "installed": True, "ok": False, "issues": [],
+                  "entries_total": 0, "severity_counts": {}, "skipped": True,
+                  "error": f"scope check failed: {apex_err or 'no public address resolved'}"}
+            testssl_note = f"testssl.sh skipped: {apex_err or 'no public address resolved'}"
         else:
-            testssl_ran = True
-            ts_ev = ctx.record_evidence(
-                "testssl_raw", {
-                    "host": apex, "port": TLS_PORT, "ok": ts.get("ok"),
-                    "entries_total": ts.get("entries_total", 0), "severity_counts": ts.get("severity_counts", {}),
-                    "issues": ts.get("issues", []), "error": ts.get("error"),
-                },
-                source="testssl.sh", source_url=f"https://{apex}/",
-                note=(f"testssl.sh assessment of {apex}:{TLS_PORT}: "
-                      + (f"{len(ts.get('issues') or [])} issue(s)" if ts.get("ok") else f"error: {ts.get('error')}")),
-                collected_at=now_dt,
-            )
-            evidence_count += 1
-            if ts.get("ok"):
-                for f in _build_findings_for_testssl(apex, ts):
-                    ctx.add_finding(f["title"], description=f["description"], severity=f["severity"],
-                                    classification=f["classification"], confidence=f["confidence"],
-                                    category="tls", evidence_id=ts_ev)
-                    findings += 1
-                    testssl_issues += 1
+            try:
+                ts = run_testssl(apex, TLS_PORT, resolved_ip=apex_ips[0])
+            except Exception as exc:
+                ts = {"tool": "testssl.sh", "installed": True, "ok": False, "issues": [], "entries_total": 0,
+                      "severity_counts": {}, "error": f"{type(exc).__name__}: {exc}"[:200]}
+            if ts.get("installed") is False:
+                testssl_note = "testssl.sh not installed; certificate/protocol checks only"
+            elif ts.get("skipped"):
+                testssl_note = f"testssl.sh skipped: {ts.get('error')}"
             else:
-                testssl_note = f"testssl.sh error: {ts.get('error')}"
+                testssl_ran = True
+                ts_ev = ctx.record_evidence(
+                    "testssl_raw", {
+                        "host": apex, "port": TLS_PORT, "ok": ts.get("ok"),
+                        "entries_total": ts.get("entries_total", 0), "severity_counts": ts.get("severity_counts", {}),
+                        "issues": ts.get("issues", []), "error": ts.get("error"),
+                    },
+                    source="testssl.sh", source_url=f"https://{web.host_for_url(apex)}/",
+                    note=(f"testssl.sh assessment of {apex}:{TLS_PORT}: "
+                          + (f"{len(ts.get('issues') or [])} issue(s)" if ts.get("ok") else f"error: {ts.get('error')}")),
+                    collected_at=now_dt,
+                )
+                evidence_count += 1
+                if ts.get("ok"):
+                    for f in _build_findings_for_testssl(apex, ts):
+                        ctx.add_finding(f["title"], description=f["description"], severity=f["severity"],
+                                        classification=f["classification"], confidence=f["confidence"],
+                                        category="tls", evidence_id=ts_ev)
+                        findings += 1
+                        testssl_issues += 1
+                else:
+                    testssl_note = f"testssl.sh error: {ts.get('error')}"
 
     summary_ev = ctx.record_evidence(
         "tls_analysis",

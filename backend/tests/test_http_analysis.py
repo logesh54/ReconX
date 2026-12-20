@@ -133,6 +133,8 @@ def test_probe_url_ok(monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("host", "")
+        seen["sni"] = request.extensions.get("sni_hostname")
         seen["ua"] = request.headers.get("user-agent", "")
         return httpx.Response(200, headers=[
             (b"server", b"nginx/1.24.0"), (b"content-type", b"text/html"),
@@ -150,7 +152,9 @@ def test_probe_url_ok(monkeypatch):
     assert res["body_bytes"] > 0 and "Hello" in res["body_snippet"]
     assert res["redirect_chain"] == [{"url": "https://example.com/", "status": 200, "location": None}]
     assert res["redirect_blocked"] is None and isinstance(res["elapsed_ms"], int)
-    assert seen["url"] == "https://example.com/" and "ReconX/" in seen["ua"]
+    # connection pinned to the validated IP while Host + SNI keep the logical hostname
+    assert seen["url"] == "https://192.0.2.10/" and seen["host"] == "example.com"
+    assert seen["sni"] == "example.com" and "ReconX/" in seen["ua"]
 
 
 def test_probe_url_follows_in_scope_relative_redirect(monkeypatch):
@@ -170,7 +174,7 @@ def test_probe_url_follows_in_scope_relative_redirect(monkeypatch):
         {"url": "http://example.com/", "status": 302, "location": "/next"},
         {"url": "http://example.com/next", "status": 200, "location": None},
     ]
-    assert calls == ["http://example.com/", "http://example.com/next"]
+    assert calls == ["http://192.0.2.10/", "http://192.0.2.10/next"]
     assert res["redirect_blocked"] is None
 
 
@@ -186,7 +190,7 @@ def test_probe_url_blocks_out_of_scope_redirect(monkeypatch):
     assert res["status"] == 302
     assert res["redirect_blocked"] == "redirect to out-of-scope host evil.test not followed"
     assert res["final_url"] == "https://evil.test/landing"
-    assert calls == ["https://example.com/"]  # never fetched
+    assert calls == ["https://192.0.2.10/"]  # never fetched
 
 
 def test_probe_url_blocks_metadata_redirect(monkeypatch):
@@ -199,7 +203,7 @@ def test_probe_url_blocks_metadata_redirect(monkeypatch):
 
     res = REAL_WEB_PROBE_URL("https://example.com/", target=TARGET, client=_client(handler))
     assert res["status"] == 301 and "out-of-scope host 169.254.169.254" in res["redirect_blocked"]
-    assert calls == ["https://example.com/"]
+    assert calls == ["https://192.0.2.10/"]
 
 
 def test_probe_url_max_redirects(monkeypatch):

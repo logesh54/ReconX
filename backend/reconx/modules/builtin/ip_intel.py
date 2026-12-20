@@ -35,6 +35,7 @@ from sqlalchemy import select
 from ... import __version__
 from ...core.validation import TargetValidationError, validate_target
 from ...db.models import AsnInformation, IpAddress, Subdomain, utcnow
+from .. import web_utils as web
 from ..base import ModuleContext, ModuleResult, ModuleSpec
 from ..registry import register
 
@@ -279,8 +280,7 @@ def fetch_rdap_ip(ip: str, *, client: httpx.Client | None = None,
             if client is not None:
                 resp = client.get(url, headers=headers, timeout=HTTP_TIMEOUT)
             else:
-                with httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=True, headers=headers) as c:
-                    resp = c.get(url)
+                resp = web.public_get(url, headers=headers, timeout=HTTP_TIMEOUT)
         except Exception as exc:
             msg = f"{type(exc).__name__}: {exc}"[:240]
             first_error = first_error or msg

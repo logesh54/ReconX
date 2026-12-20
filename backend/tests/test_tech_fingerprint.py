@@ -211,7 +211,8 @@ def test_whatweb_and_httpx_cli_scans(monkeypatch):
     monkeypatch.setattr(tech, "_run_binary", fake_run)
     ww = REAL_TECH_WHATWEB_SCAN("https://example.com/")
     assert ww["ok"] is True and ww["error"] is None and len(ww["candidates"]) == 1
-    assert calls[0][0] == ["/tools/whatweb", "--color=never", "--log-json=-", "--quiet", "https://example.com/"]
+    assert calls[0][0] == ["/tools/whatweb", "--color=never", "--log-json=-", "--quiet",
+                           "--follow-redirect=never", "https://example.com/"]
     assert ww["raw"] and isinstance(ww["raw"], list)
 
     hx = REAL_TECH_HTTPX_CLI_SCAN("https://example.com/")
