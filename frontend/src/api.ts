@@ -1,5 +1,6 @@
 import type {
   AuditItem,
+  CdnSnapshot,
   Dashboard,
   DnsDetail,
   DnsSummaryItem,
@@ -16,6 +17,8 @@ import type {
   ScanResults,
   SettingItem,
   SubdomainSnapshot,
+  TechnologySnapshot,
+  WafSnapshot,
 } from "./types";
 
 export class ApiError extends Error {
@@ -88,4 +91,7 @@ export const api = {
   intelDnsScan: (scanId: number) => request<DnsDetail>("GET", `/api/intel/dns/${scanId}`),
   intelSubdomains: () => request<{ items: SubdomainSnapshot[] }>("GET", "/api/intel/subdomains"),
   intelIp: () => request<{ items: IpSnapshot[] }>("GET", "/api/intel/ip"),
+  intelWaf: () => request<{ items: WafSnapshot[] }>("GET", "/api/intel/waf"),
+  intelCdn: () => request<{ items: CdnSnapshot[] }>("GET", "/api/intel/cdn"),
+  intelTechnology: () => request<{ items: TechnologySnapshot[] }>("GET", "/api/intel/technology"),
 };

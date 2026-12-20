@@ -278,6 +278,99 @@ export interface AsnRow {
   collected_at: string | null;
 }
 
+export interface HttpRedirectHop {
+  url: string;
+  status: number;
+  location: string | null;
+}
+
+export interface HttpProbeSide {
+  url: string;
+  final_url: string | null;
+  status: number | null;
+  error: string | null;
+  redirect_chain: HttpRedirectHop[];
+  redirect_blocked: string | null;
+  server: string | null;
+  content_type: string | null;
+  body_bytes: number;
+  title: string | null;
+  elapsed_ms: number | null;
+  headers: Record<string, string>;
+}
+
+export interface HttpCookie {
+  name: string;
+  secure: boolean;
+  httponly: boolean;
+  samesite: string | null;
+  domain: string | null;
+  path: string | null;
+}
+
+export interface HttpSecurity {
+  headers: Record<string, string | null>;
+  present: string[];
+  missing: string[];
+  cookies: HttpCookie[];
+}
+
+export interface HttpProbeRow {
+  host: string;
+  https: HttpProbeSide;
+  http: HttpProbeSide;
+  https_available: boolean;
+  http_available: boolean;
+  http_redirects_to_https: boolean;
+  final_status: number | null;
+  uses_https: boolean;
+  server: string | null;
+  title: string | null;
+  security: HttpSecurity | null;
+  missing_security_headers: string[];
+  insecure_cookies: string[];
+}
+
+export interface WafRow {
+  id: number;
+  scan_id: number;
+  url: string;
+  provider: string | null;
+  detected: boolean;
+  confidence: string;
+  detection_method: string | null;
+  source: string | null;
+  evidence: Record<string, unknown>;
+  collected_at: string | null;
+}
+
+export interface CdnRow {
+  id: number;
+  scan_id: number;
+  hostname: string;
+  provider: string | null;
+  detected: boolean;
+  confidence: string;
+  cname: string | null;
+  ips: string[];
+  evidence: Record<string, unknown>;
+  source: string | null;
+  collected_at: string | null;
+}
+
+export interface TechnologyRow {
+  id: number;
+  scan_id: number;
+  url: string | null;
+  name: string;
+  category: string | null;
+  version: string | null;
+  confidence: string;
+  source: string | null;
+  evidence: Record<string, unknown>;
+  collected_at: string | null;
+}
+
 export interface ScanResults {
   scan: Scan;
   domain: ScanDomainResult | null;
@@ -285,9 +378,10 @@ export interface ScanResults {
   subdomains: SubdomainRow[];
   ip_addresses: IpRow[];
   asn_information: AsnRow[];
-  waf_detections: Record<string, unknown>[];
-  cdn_detections: Record<string, unknown>[];
-  technologies: Record<string, unknown>[];
+  http_analysis: HttpProbeRow[];
+  waf_detections: WafRow[];
+  cdn_detections: CdnRow[];
+  technologies: TechnologyRow[];
   tls_certificates: Record<string, unknown>[];
   email_security: Record<string, unknown>[];
   related_assets: Record<string, unknown>[];
@@ -434,6 +528,22 @@ export interface SubdomainSnapshot extends SubdomainRow {
 }
 
 export interface IpSnapshot extends IpRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+/* ---- Phase 4 snapshots ---- */
+export interface WafSnapshot extends WafRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface CdnSnapshot extends CdnRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface TechnologySnapshot extends TechnologyRow {
   target: string | null;
   scan_created_at: string | null;
 }

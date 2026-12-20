@@ -146,7 +146,7 @@ export default function Layout() {
         <div className="border-t border-line px-4 py-3 text-[11px] text-slate-500">
           <div className="flex items-center gap-2">
             <Wrench className="h-3.5 w-3.5" />
-            <span>ReconX {health?.version ?? "0.3.0"} · Phase {health?.phase ?? 3}</span>
+            <span>ReconX {health?.version ?? "0.4.0"} · Phase {health?.phase ?? 4}</span>
           </div>
         </div>
       </aside>

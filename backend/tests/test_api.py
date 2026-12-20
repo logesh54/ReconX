@@ -36,7 +36,7 @@ def test_health(client):
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
     assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
-    assert h["phase"] == 3
+    assert h["phase"] == 4
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 
@@ -52,15 +52,25 @@ def test_meta_profiles_modules_tools(client):
     assert quick["unavailable"] == []
     full = next(p for p in m["profiles"] if p["id"] == "full_passive")
     assert full["modules"] == ["scope_check", "domain_intel", "dns_intel",
-                               "subdomain_discovery", "ip_intel"]
-    assert full["unavailable"] == ["cdn_detection", "email_security", "related_assets"]
+                               "subdomain_discovery", "ip_intel", "cdn_detection"]
+    assert full["unavailable"] == ["email_security", "related_assets"]
     ip_prof = next(p for p in m["profiles"] if p["id"] == "ip_intelligence")
     assert ip_prof["modules"] == ["scope_check", "ip_intel"]
     assert ip_prof["unavailable"] == []
+    infra = next(p for p in m["profiles"] if p["id"] == "infrastructure_discovery")
+    assert infra["modules"] == ["scope_check", "subdomain_discovery", "http_analysis",
+                                "tech_fingerprint", "cdn_detection", "waf_detection"]
+    assert infra["unavailable"] == ["tls_analysis", "port_service"]
     assert [mod["name"] for mod in m["modules"]] == [
-        "scope_check", "domain_intel", "dns_intel", "subdomain_discovery", "ip_intel"]
-    assert [mod["activity"] for mod in m["modules"]] == ["passive"] * 5
-    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3]
+        "scope_check", "domain_intel", "dns_intel", "subdomain_discovery", "ip_intel",
+        "http_analysis", "tech_fingerprint", "cdn_detection", "waf_detection"]
+    assert [mod["activity"] for mod in m["modules"]] == [
+        "passive", "passive", "passive", "passive", "passive",
+        "contact", "contact", "passive", "contact"]
+    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3, 4, 4, 4, 4]
+    auth = {mod["name"]: mod["needs_authorization"] for mod in m["modules"]}
+    assert auth["http_analysis"] is True and auth["cdn_detection"] is False
+    assert auth["waf_detection"] is True and auth["ip_intel"] is False
     tool_names = {t["name"] for t in m["tools"]}
     assert {"subfinder", "httpx", "testssl", "nmap", "amass"} <= tool_names
     for t in m["tools"]:

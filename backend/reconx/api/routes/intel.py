@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...db.models import DnsRecord, Domain, Evidence, IpAddress, Scan, Subdomain
+from ...db.models import (CdnDetection, DnsRecord, Domain, Evidence, IpAddress, Scan, Subdomain,
+                         Technology, WafDetection)
 from ..deps import get_db
-from ..serialize import ip_to_dict, iso, subdomain_to_dict
+from ..serialize import cdn_to_dict, ip_to_dict, iso, subdomain_to_dict, technology_to_dict, waf_to_dict
 
 router = APIRouter(tags=["intel"])
 
@@ -228,3 +229,122 @@ def intel_ip_scan(scan_id: int, db: Session = Depends(get_db)) -> dict:
     return {"scan_id": scan_id, "target": scan.target_value,
             "scan_created_at": iso(scan.created_at),
             "items": [_ip_item(r, scan) for r in rows]}
+
+
+
+# --------------------------------------------------------------------------- Phase 4: WAF / CDN / technology
+def _waf_item(r: WafDetection, scan: Scan | None) -> dict:
+    item = waf_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/waf")
+def intel_waf(limit: int = Query(300, ge=1, le=1000), target: str | None = Query(None, max_length=253),
+              scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest WAF evaluation per URL (all provider rows of the newest scan that saw the URL)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(WafDetection).where(WafDetection.scan_id == scan_id).order_by(WafDetection.id)).all()
+        return {"items": [_waf_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[tuple[int, dict]] = []
+    seen_urls: set[str] = set()
+    scan_ids = list(db.scalars(select(WafDetection.scan_id).distinct().order_by(WafDetection.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(WafDetection).where(WafDetection.scan_id == sid).order_by(WafDetection.id)).all()
+        for r in rows:
+            if r.url in seen_urls:
+                continue
+            items.append((r.id, _waf_item(r, scan)))
+            # only mark URL seen once all rows of this scan for it were collected
+        scanned_urls = {r.url for r in rows}
+        seen_urls.update(scanned_urls)
+        if len(items) >= limit:
+            break
+    return {"items": [i for _, i in items[:limit]]}
+
+
+def _cdn_item(r: CdnDetection, scan: Scan | None) -> dict:
+    item = cdn_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/cdn")
+def intel_cdn(limit: int = Query(500, ge=1, le=2000), target: str | None = Query(None, max_length=253),
+              scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest CDN evaluation per hostname (or all rows of one scan)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(CdnDetection).where(CdnDetection.scan_id == scan_id).order_by(CdnDetection.hostname)).all()
+        return {"items": [_cdn_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    scan_ids = list(db.scalars(select(CdnDetection.scan_id).distinct().order_by(CdnDetection.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(CdnDetection).where(CdnDetection.scan_id == sid).order_by(CdnDetection.hostname)).all()
+        for r in rows:
+            if r.hostname in seen:
+                continue
+            seen.add(r.hostname)
+            items.append(_cdn_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _tech_item(r: Technology, scan: Scan | None) -> dict:
+    item = technology_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/technology")
+def intel_technology(limit: int = Query(1000, ge=1, le=5000), target: str | None = Query(None, max_length=253),
+                     scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest detection per (url, technology name) or every row of one scan."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(Technology).where(Technology.scan_id == scan_id).order_by(Technology.id)).all()
+        return {"items": [_tech_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    scan_ids = list(db.scalars(select(Technology.scan_id).distinct().order_by(Technology.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(Technology).where(Technology.scan_id == sid).order_by(Technology.id)).all()
+        for r in rows:
+            key = (r.url or "", r.name.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(_tech_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}

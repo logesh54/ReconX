@@ -561,13 +561,233 @@ export default function ScanDetail() {
         </div>
       )}
 
+      {/* HTTP/HTTPS analysis */}
+      {results && results.http_analysis.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">HTTP/HTTPS analysis</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.http_analysis.length} host{results.http_analysis.length === 1 ? "" : "s"} probed · security headers are observations, not vulnerability claims
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>HTTPS</th>
+                  <th>HTTP</th>
+                  <th>HTTP→HTTPS</th>
+                  <th>Server</th>
+                  <th>Missing security headers</th>
+                  <th>Cookies</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.http_analysis.map((p) => (
+                  <tr key={p.host}>
+                    <td className="align-top">
+                      <div className="font-mono text-[12px] text-slate-100">{p.host}</div>
+                      {p.title && <div className="max-w-[200px] truncate text-[11px] text-slate-500" title={p.title}>{p.title}</div>}
+                    </td>
+                    <td className="align-top">
+                      {p.https_available ? (
+                        <span className="chip border-emerald-500/40 bg-emerald-500/10 text-emerald-300">HTTP {p.https.status}</span>
+                      ) : (
+                        <span className="chip border-red-500/40 bg-red-500/10 text-red-300" title={p.https.error ?? ""}>down</span>
+                      )}
+                    </td>
+                    <td className="align-top">
+                      {p.http_available ? (
+                        <span className="chip border-line bg-navy-900/60 text-slate-300">HTTP {p.http.status}</span>
+                      ) : (
+                        <span className="text-slate-500">down</span>
+                      )}
+                    </td>
+                    <td className="align-top">
+                      {p.http_redirects_to_https ? (
+                        <span className="chip border-emerald-500/40 bg-emerald-500/10 text-emerald-300">redirects</span>
+                      ) : (
+                        <span className="chip border-amber-500/40 bg-amber-500/10 text-amber-300">no redirect</span>
+                      )}
+                    </td>
+                    <td className="align-top font-mono text-[11px] text-slate-300">{p.server ?? "—"}</td>
+                    <td className="align-top">
+                      {p.missing_security_headers.length === 0 ? (
+                        <span className="text-[11px] text-emerald-300">all present</span>
+                      ) : (
+                        <div className="flex max-w-[260px] flex-wrap gap-1">
+                          {p.missing_security_headers.map((h) => (
+                            <span key={h} className="chip border-line bg-navy-900/60 text-[10px] text-slate-400">{h}</span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="align-top text-[11px] text-slate-400">
+                      {p.security && p.security.cookies.length > 0 ? (
+                        <>
+                          <div>{p.security.cookies.length} cookie(s)</div>
+                          {p.insecure_cookies.length > 0 && (
+                            <div className="text-amber-300/90">no Secure: {p.insecure_cookies.join(", ")}</div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* WAF detections */}
+      {results && results.waf_detections.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">WAF detection</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.waf_detections.length} row{results.waf_detections.length === 1 ? "" : "s"} · signature-based (wafw00f + header heuristics)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>URL</th>
+                  <th>Provider</th>
+                  <th>Confidence</th>
+                  <th>Method</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.waf_detections.map((w) => (
+                  <tr key={w.id}>
+                    <td className="align-top break-all font-mono text-[12px] text-slate-100">{w.url}</td>
+                    <td className="align-top">
+                      {w.detected && w.provider ? (
+                        <span className="chip border-sky-500/40 bg-sky-500/10 text-sky-300">{w.provider}</span>
+                      ) : (
+                        <span className="text-slate-500">not detected</span>
+                      )}
+                    </td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-slate-300">{w.confidence.replace("_", " ")}</span>
+                    </td>
+                    <td className="align-top text-[12px] text-slate-300">{w.detection_method?.replace("_", " ") ?? "—"}</td>
+                    <td className="align-top text-[11px] text-slate-500">{w.source ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* CDN detections */}
+      {results && results.cdn_detections.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">CDN detection</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.cdn_detections.length} hostname{results.cdn_detections.length === 1 ? "" : "s"} · CNAME / headers / ownership evidence
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Hostname</th>
+                  <th>Provider</th>
+                  <th>Confidence</th>
+                  <th>CNAME</th>
+                  <th>IP addresses</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.cdn_detections.map((c) => (
+                  <tr key={c.hostname}>
+                    <td className="align-top font-mono text-[12px] text-slate-100">{c.hostname}</td>
+                    <td className="align-top">
+                      {c.detected && c.provider ? (
+                        <span className="chip border-sky-500/40 bg-sky-500/10 text-sky-300">{c.provider}</span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-slate-300">{c.confidence.replace("_", " ")}</span>
+                    </td>
+                    <td className="align-top break-all font-mono text-[11px] text-slate-300">{c.cname ?? "—"}</td>
+                    <td className="align-top">
+                      {c.ips.length === 0 ? (
+                        <span className="text-slate-500">—</span>
+                      ) : (
+                        <ul className="space-y-0.5 font-mono text-[11px] text-slate-300">
+                          {c.ips.map((ip) => <li key={ip}>{ip}</li>)}
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Technologies */}
+      {results && results.technologies.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Technologies</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.technologies.length} detection{results.technologies.length === 1 ? "" : "s"} · WhatWeb / httpx / built-in rules
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Technology</th>
+                  <th>Version</th>
+                  <th>Category</th>
+                  <th>URL</th>
+                  <th>Confidence</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.technologies.map((t) => (
+                  <tr key={t.id}>
+                    <td className="align-top text-[12px] font-medium text-slate-100">{t.name}</td>
+                    <td className="align-top font-mono text-[11px] text-blue-200">{t.version ?? "—"}</td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-300">{t.category ?? "Other"}</span>
+                    </td>
+                    <td className="align-top break-all font-mono text-[11px] text-slate-300">{t.url ?? "—"}</td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-slate-300">{t.confidence}</span>
+                    </td>
+                    <td className="align-top text-[11px] text-slate-500">{t.source ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* other result sets summary */}
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
         {assetCounts.length === 0 ? (
           <p className="mt-2 text-[12px] text-slate-500">
-            No additional reconnaissance asset tables have rows for this scan. WAF/CDN, technology,
-            TLS, email-security, related-asset and port outputs appear here once their modules run.
+            No additional reconnaissance asset tables have rows for this scan. TLS, email-security,
+            related-asset and port outputs appear here once their modules run.
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">

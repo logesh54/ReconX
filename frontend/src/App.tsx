@@ -13,6 +13,9 @@ import DomainIntelPage from "./pages/DomainIntelPage";
 import DnsIntelPage from "./pages/DnsIntelPage";
 import SubdomainsIntelPage from "./pages/SubdomainsIntelPage";
 import IpIntelPage from "./pages/IpIntelPage";
+import WafIntelPage from "./pages/WafIntelPage";
+import CdnIntelPage from "./pages/CdnIntelPage";
+import TechnologyIntelPage from "./pages/TechnologyIntelPage";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -27,18 +30,9 @@ export default function App() {
         <Route path="intel/ip" element={<IpIntelPage />} />
         <Route path="intel/subdomains" element={<SubdomainsIntelPage />} />
         <Route path="intel/dns" element={<DnsIntelPage />} />
-        <Route
-          path="intel/waf"
-          element={<IntelPage title="WAF Detection" description="WAF provider identification with evidence and confidence." phase={4} />}
-        />
-        <Route
-          path="intel/cdn"
-          element={<IntelPage title="CDN Detection" description="CDN provider indicators from CNAME, headers and ASN ownership." phase={4} />}
-        />
-        <Route
-          path="intel/technology"
-          element={<IntelPage title="Technology Fingerprinting" description="Web servers, frameworks, CMS and libraries with supporting evidence." phase={4} />}
-        />
+        <Route path="intel/waf" element={<WafIntelPage />} />
+        <Route path="intel/cdn" element={<CdnIntelPage />} />
+        <Route path="intel/technology" element={<TechnologyIntelPage />} />
         <Route
           path="intel/tls"
           element={<IntelPage title="TLS/SSL Analysis" description="Certificate metadata, chain, protocols and cipher configuration." phase={5} />}

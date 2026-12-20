@@ -179,6 +179,52 @@ def ip_to_dict(r) -> dict:
     }
 
 
+def waf_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "url": r.url,
+        "provider": r.provider,
+        "detected": bool(r.detected),
+        "confidence": r.confidence,
+        "detection_method": r.detection_method,
+        "source": r.source,
+        "evidence": r.evidence_json or {},
+        "collected_at": iso(r.collected_at),
+    }
+
+
+def cdn_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "hostname": r.hostname,
+        "provider": r.provider,
+        "detected": bool(r.detected),
+        "confidence": r.confidence,
+        "cname": r.cname,
+        "ips": r.ips_json or [],
+        "evidence": r.evidence_json or {},
+        "source": r.source,
+        "collected_at": iso(r.collected_at),
+    }
+
+
+def technology_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "url": r.url,
+        "name": r.name,
+        "category": r.category,
+        "version": r.version,
+        "confidence": r.confidence,
+        "source": r.source,
+        "evidence": r.evidence_json or {},
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def asn_to_dict(r) -> dict:
     return {
         "id": r.id,

@@ -38,6 +38,7 @@ from ..deps import get_db
 from ..schemas import ScanCreate
 from ..serialize import (
     asn_to_dict,
+    cdn_to_dict,
     dns_record_to_dict,
     domain_to_dict,
     ip_to_dict,
@@ -45,6 +46,8 @@ from ..serialize import (
     row_to_dict,
     scan_to_dict,
     subdomain_to_dict,
+    technology_to_dict,
+    waf_to_dict,
 )
 
 log = logging.getLogger("reconx.api.scans")
@@ -222,11 +225,13 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
     domain = db.scalars(
         select(Domain).where(Domain.scan_id == scan_id).order_by(Domain.id.desc())
     ).first()
-    evidence = [
-        row_to_dict(e, drop=())
-        for e in db.scalars(
-            select(Evidence).where(Evidence.scan_id == scan_id).order_by(Evidence.id)
-        ).all()
+    evidence_objs = db.scalars(
+        select(Evidence).where(Evidence.scan_id == scan_id).order_by(Evidence.id)
+    ).all()
+    evidence = [row_to_dict(e, drop=()) for e in evidence_objs]
+    http_analysis = [
+        e.payload_json for e in evidence_objs
+        if e.kind == "http_probe" and isinstance(e.payload_json, dict)
     ]
     findings = [
         row_to_dict(f, drop=())
@@ -261,9 +266,25 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
                 select(AsnInformation).where(AsnInformation.scan_id == scan_id).order_by(AsnInformation.asn)
             ).all()
         ],
-        "waf_detections": rows(WafDetection),
-        "cdn_detections": rows(CdnDetection),
-        "technologies": rows(Technology),
+        "http_analysis": http_analysis,
+        "waf_detections": [
+            waf_to_dict(x)
+            for x in db.scalars(
+                select(WafDetection).where(WafDetection.scan_id == scan_id).order_by(WafDetection.id)
+            ).all()
+        ],
+        "cdn_detections": [
+            cdn_to_dict(x)
+            for x in db.scalars(
+                select(CdnDetection).where(CdnDetection.scan_id == scan_id).order_by(CdnDetection.hostname)
+            ).all()
+        ],
+        "technologies": [
+            technology_to_dict(x)
+            for x in db.scalars(
+                select(Technology).where(Technology.scan_id == scan_id).order_by(Technology.name)
+            ).all()
+        ],
         "tls_certificates": rows(TlsCertificate),
         "email_security": rows(EmailSecurity),
         "related_assets": rows(RelatedAsset),
