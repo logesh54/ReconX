@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Runtime / data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+logs/
+reports/
+backups/
+tools/testssl.sh-*/
+tools/manifest.json
+tools/.reconx-checksums.log
+
+# Generated launcher
+bin/
+
+# Local env
+.env
+*.local

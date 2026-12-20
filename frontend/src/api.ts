@@ -1,0 +1,80 @@
+import type {
+  AuditItem,
+  Dashboard,
+  Health,
+  Meta,
+  NewScanPayload,
+  ReportGroup,
+  Scan,
+  ScanGraph,
+  ScanList,
+  ScanLog,
+  ScanResults,
+  SettingItem,
+} from "./types";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(path, {
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : { Accept: "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "network_error", "Cannot reach the ReconX backend.");
+  }
+  const text = await resp.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!resp.ok) {
+    const detail = (data as { detail?: unknown } | null)?.detail;
+    let code = "http_error";
+    let message = `HTTP ${resp.status}`;
+    if (typeof detail === "string") {
+      message = detail;
+    } else if (detail && typeof detail === "object") {
+      const d = detail as { code?: string; message?: string };
+      if (d.code) code = d.code;
+      if (d.message) message = d.message;
+    }
+    throw new ApiError(resp.status, code, message);
+  }
+  return data as T;
+}
+
+export const api = {
+  health: () => request<Health>("GET", "/api/health"),
+  meta: () => request<Meta>("GET", "/api/meta"),
+  dashboard: () => request<Dashboard>("GET", "/api/dashboard"),
+
+  scans: (limit = 20, offset = 0) =>
+    request<ScanList>("GET", `/api/scans?limit=${limit}&offset=${offset}`),
+  scan: (id: number) => request<Scan>("GET", `/api/scans/${id}`),
+  createScan: (payload: NewScanPayload) => request<Scan>("POST", "/api/scans", payload),
+  cancelScan: (id: number) => request<Scan>("POST", `/api/scans/${id}/cancel`),
+  scanLog: (id: number, limit = 300) => request<{ items: ScanLog[] }>("GET", `/api/scans/${id}/log?limit=${limit}`),
+  scanResults: (id: number) => request<ScanResults>("GET", `/api/scans/${id}/results`),
+  scanGraph: (id: number) => request<ScanGraph>("GET", `/api/scans/${id}/graph`),
+
+  settings: () => request<{ items: SettingItem[] }>("GET", "/api/settings"),
+  updateSettings: (updates: Record<string, unknown>) =>
+    request<{ items: SettingItem[]; updated: string[] }>("PUT", "/api/settings", { updates }),
+  audit: (limit = 20) => request<{ items: AuditItem[] }>("GET", `/api/audit?limit=${limit}`),
+
+  reports: () => request<{ items: ReportGroup[]; reports_dir: string }>("GET", "/api/reports"),
+};

@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, Ban, FileJson, RefreshCw, TerminalSquare } from "lucide-react";
+import { api } from "../api";
+import type { Scan, ScanLog, ScanResults } from "../types";
+import {
+  EmptyState,
+  ErrorBox,
+  PageHeader,
+  Spinner,
+  StatusBadge,
+  fmtDuration,
+  fmtTime,
+} from "../components/ui";
+
+function isActive(s: Scan | null): boolean {
+  return !!s && (s.status === "queued" || s.status === "running");
+}
+
+function SummaryItem({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</div>
+      <div className="mt-0.5 text-[13px] text-slate-200">{children}</div>
+    </div>
+  );
+}
+
+export default function ScanDetail() {
+  const { id } = useParams();
+  const scanId = Number(id);
+  const [scan, setScan] = useState<Scan | null>(null);
+  const [results, setResults] = useState<ScanResults | null>(null);
+  const [logs, setLogs] = useState<ScanLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!Number.isFinite(scanId)) {
+      setError("Invalid scan id.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const [s, r, l] = await Promise.all([
+        api.scan(scanId),
+        api.scanResults(scanId),
+        api.scanLog(scanId, 300),
+      ]);
+      setScan(s);
+      setResults(r);
+      setLogs(l.items);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [scanId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!isActive(scan)) return;
+    const t = setTimeout(() => void load(), 1200);
+    return () => clearTimeout(t);
+  }, [scan, load]);
+
+  const cancel = async () => {
+    setCancelling(true);
+    setActionError(null);
+    try {
+      await api.cancelScan(scanId);
+      await load();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (loading && !scan) return <Spinner label="Loading scan…" />;
+  if (error && !scan) {
+    return (
+      <>
+        <PageHeader title={`Scan #${id}`}>
+          <Link to="/scans" className="btn"><ArrowLeft className="h-4 w-4" /> Scan History</Link>
+        </PageHeader>
+        <ErrorBox message={error} />
+      </>
+    );
+  }
+  if (!scan) return null;
+
+  const modules = scan.modules ?? [];
+  const findings = results?.findings ?? [];
+  const evidence = results?.evidence ?? [];
+  const rawCounts: Array<[string, number]> = results
+    ? [
+        ["dns_records", results.dns_records.length],
+        ["subdomains", results.subdomains.length],
+        ["ip_addresses", results.ip_addresses.length],
+        ["asn_information", results.asn_information.length],
+        ["waf_detections", results.waf_detections.length],
+        ["cdn_detections", results.cdn_detections.length],
+        ["technologies", results.technologies.length],
+        ["tls_certificates", results.tls_certificates.length],
+        ["email_security", results.email_security.length],
+        ["related_assets", results.related_assets.length],
+        ["open_ports", results.open_ports.length],
+      ]
+    : [];
+  const assetCounts = rawCounts.filter((pair) => pair[1] > 0);
+  const active = isActive(scan);
+
+  return (
+    <>
+      <PageHeader
+        title={`Scan #${scan.id}`}
+        subtitle={`${scan.target} · ${scan.target_kind} · profile ${scan.profile} · ${scan.mode} mode`}
+      >
+        <Link to="/scans" className="btn"><ArrowLeft className="h-4 w-4" /> Scan History</Link>
+        <button type="button" className="btn" onClick={() => void load()}>
+          <RefreshCw className="h-4 w-4" /> Refresh
+        </button>
+        {active && (
+          <button type="button" className="btn btn-danger" onClick={() => void cancel()} disabled={cancelling}>
+            <Ban className="h-4 w-4" /> {cancelling ? "Cancelling…" : "Cancel scan"}
+          </button>
+        )}
+      </PageHeader>
+
+      {actionError && <div className="mb-4"><ErrorBox message={actionError} /></div>}
+
+      {/* progress */}
+      <div className="card mb-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <StatusBadge status={scan.status} />
+            {scan.cancel_requested && active && (
+              <span className="text-[12px] text-amber-300">cancellation requested — finishing current module</span>
+            )}
+            {scan.error && <span className="text-[12px] text-red-300">{scan.error}</span>}
+          </div>
+          <div className="text-[12px] text-slate-400">
+            {scan.progress.done}/{scan.progress.total} modules · {scan.progress.percent}%
+          </div>
+        </div>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-navy-700">
+          <div
+            className={`h-full rounded-full transition-all ${
+              scan.status === "failed"
+                ? "bg-red-500"
+                : scan.status === "cancelled"
+                  ? "bg-slate-500"
+                  : "bg-blue-500"
+            }`}
+            style={{ width: `${scan.progress.percent}%` }}
+          />
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-4 md:grid-cols-4">
+          <SummaryItem label="Target">{scan.target}</SummaryItem>
+          <SummaryItem label="Profile">{scan.profile}</SummaryItem>
+          <SummaryItem label="Mode">
+            <span className={scan.mode === "active" ? "text-amber-300" : "text-emerald-300"}>{scan.mode}</span>
+          </SummaryItem>
+          <SummaryItem label="Authorized">{scan.authorized ? "yes" : "no"}</SummaryItem>
+          <SummaryItem label="Created">{fmtTime(scan.created_at)}</SummaryItem>
+          <SummaryItem label="Started">{fmtTime(scan.started_at)}</SummaryItem>
+          <SummaryItem label="Finished">{fmtTime(scan.finished_at)}</SummaryItem>
+          <SummaryItem label="Duration">{fmtDuration(scan.duration_ms)}</SummaryItem>
+        </div>
+        {scan.scope_note && (
+          <div className="mt-4 rounded-lg border border-line bg-navy-950/60 px-3 py-2 text-[12px] text-slate-300">
+            <span className="text-slate-500">Scope note:</span> {scan.scope_note}
+          </div>
+        )}
+        {((scan.options?.unavailable_modules?.length ?? 0) > 0 || (scan.options?.filtered_modules?.length ?? 0) > 0) && (
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-500">
+            {(scan.options?.unavailable_modules ?? []).length > 0 && (
+              <span>Not in this build: <span className="font-mono">{scan.options.unavailable_modules!.join(", ")}</span></span>
+            )}
+            {(scan.options?.filtered_modules ?? []).length > 0 && (
+              <span>Skipped in passive mode: <span className="font-mono">{scan.options.filtered_modules!.join(", ")}</span></span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* modules */}
+      <div className="card mb-4">
+        <div className="flex items-center justify-between px-5 py-4">
+          <h2 className="text-sm font-semibold text-slate-200">Module progress</h2>
+          <span className="text-[11px] text-slate-500">isolated per-module execution · timeouts enforced</span>
+        </div>
+        {modules.length === 0 ? (
+          <div className="px-5 pb-5 text-[13px] text-slate-400">This scan has no modules recorded.</div>
+        ) : (
+          <div className="divide-y divide-line-soft">
+            {modules.map((m) => (
+              <div key={m.id} className="px-5 py-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-navy-900 text-[11px] text-slate-400">
+                    {m.order_index + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-slate-100">{m.title || m.name}</div>
+                    <div className="font-mono text-[11px] text-slate-500">{m.name}</div>
+                  </div>
+                  <span className="chip border-line bg-navy-900/60 text-slate-400">{m.activity}</span>
+                  <div className="ml-auto flex items-center gap-3">
+                    {m.duration_ms !== null && (
+                      <span className="text-[11px] text-slate-500">{fmtDuration(m.duration_ms)}</span>
+                    )}
+                    <StatusBadge status={m.status} />
+                  </div>
+                </div>
+                {m.summary && <div className="mt-2 text-[12px] text-slate-300">{m.summary}</div>}
+                {m.error && <div className="mt-1 text-[12px] text-red-300">{m.error}</div>}
+                {m.counts && Object.keys(m.counts).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(m.counts).map(([k, v]) => (
+                      <span key={k} className="chip border-line bg-navy-900/60 text-slate-300">
+                        {k}: {v}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {m.details && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-300">
+                      Module details (JSON)
+                    </summary>
+                    <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-navy-950/80 p-3 text-[11px] leading-relaxed text-slate-300">
+                      {JSON.stringify(m.details, null, 2)}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {/* findings */}
+        <div className="card">
+          <div className="px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Findings</h2>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              confirmed ≠ observation: heuristic items are always labelled.
+            </p>
+          </div>
+          {findings.length === 0 ? (
+            <div className="px-5 pb-5 text-[13px] text-slate-500">
+              {active ? "Findings appear as modules complete." : "No findings recorded for this scan."}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table-base">
+                <thead>
+                  <tr>
+                    <th>Finding</th>
+                    <th>Severity</th>
+                    <th>Classification</th>
+                    <th>Module</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {findings.map((f) => (
+                    <tr key={f.id}>
+                      <td>
+                        <div className="font-medium text-slate-100">{f.title}</div>
+                        {f.description && <div className="text-[11px] text-slate-400">{f.description}</div>}
+                      </td>
+                      <td><StatusBadge status={f.severity} /></td>
+                      <td><StatusBadge status={f.classification} /></td>
+                      <td className="font-mono text-[11px] text-slate-400">{f.module}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* evidence */}
+        <div className="card">
+          <div className="flex items-center justify-between px-5 py-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-200">Evidence</h2>
+              <p className="mt-0.5 text-[11px] text-slate-500">raw source payloads with source + timestamp</p>
+            </div>
+            <FileJson className="h-4 w-4 text-slate-500" />
+          </div>
+          {evidence.length === 0 ? (
+            <div className="px-5 pb-5 text-[13px] text-slate-500">No evidence recorded.</div>
+          ) : (
+            <div className="divide-y divide-line-soft">
+              {evidence.map((ev) => (
+                <div key={ev.id} className="px-5 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="chip border-blue-500/30 bg-blue-500/10 text-blue-200">{ev.kind}</span>
+                    <span className="text-[11px] text-slate-500">
+                      source: {ev.source ?? "—"} · {fmtTime(ev.collected_at)}
+                    </span>
+                    <span className="ml-auto font-mono text-[10px] text-slate-600">#{ev.id}</span>
+                  </div>
+                  {ev.note && <div className="mt-1 text-[12px] text-slate-400">{ev.note}</div>}
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-300">
+                      Payload
+                    </summary>
+                    <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-line bg-navy-950/80 p-3 text-[11px] leading-relaxed text-slate-300">
+                      {JSON.stringify(ev.payload_json, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* other result sets summary */}
+      <div className="card mt-4 p-5">
+        <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
+        {assetCounts.length === 0 ? (
+          <p className="mt-2 text-[12px] text-slate-500">
+            No reconnaissance asset tables have rows for this scan yet. Module outputs (domain, DNS,
+            subdomains, IP intelligence, WAF/CDN, technologies, TLS, email, related assets, ports)
+            are populated from Phase 2 onwards.
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {assetCounts.map(([k, n]) => (
+              <span key={k} className="chip border-line bg-navy-900/60 text-slate-300">
+                {k}: {n}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* logs */}
+      <div className="card mt-4">
+        <div className="flex items-center justify-between px-5 py-4">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <TerminalSquare className="h-4 w-4 text-slate-400" /> Execution log
+          </h2>
+          <span className="text-[11px] text-slate-500">{logs.length} line{logs.length === 1 ? "" : "s"}</span>
+        </div>
+        {logs.length === 0 ? (
+          <div className="px-5 pb-5 text-[13px] text-slate-500">No log lines yet.</div>
+        ) : (
+          <div className="max-h-80 overflow-auto border-t border-line bg-navy-950/70 px-5 py-3 font-mono text-[11px] leading-relaxed">
+            {logs.map((l) => (
+              <div key={l.id} className="flex gap-2">
+                <span className="shrink-0 text-slate-600">{fmtTime(l.ts)}</span>
+                <span className={`shrink-0 ${l.level === "ERROR" ? "text-red-400" : l.level === "WARNING" ? "text-amber-400" : "text-blue-400"}`}>
+                  {l.level.padEnd(5)}
+                </span>
+                <span className="shrink-0 text-slate-500">[{l.module ?? "-"}]</span>
+                <span className="text-slate-300">{l.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

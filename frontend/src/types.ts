@@ -1,0 +1,266 @@
+export type ScanStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export interface ScanModule {
+  id: number;
+  name: string;
+  title: string;
+  activity: string;
+  order_index: number;
+  status: string;
+  created_at?: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  summary: string | null;
+  error: string | null;
+  counts: Record<string, number>;
+  details: Record<string, unknown> | null;
+}
+
+export interface ScanLog {
+  id: number;
+  ts: string | null;
+  module: string | null;
+  level: string;
+  message: string;
+}
+
+export interface Scan {
+  id: number;
+  target: string;
+  target_kind: string;
+  profile: string;
+  mode: "passive" | "active";
+  status: ScanStatus;
+  authorized: boolean;
+  scope_note: string | null;
+  requested_by: string;
+  cancel_requested: boolean;
+  error: string | null;
+  options: {
+    unavailable_modules?: string[];
+    filtered_modules?: string[];
+    target_flags?: string[];
+    requested_modules?: string[];
+    [k: string]: unknown;
+  };
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  progress: { total: number; done: number; percent: number };
+  modules?: ScanModule[];
+  logs?: ScanLog[];
+}
+
+export interface ScanList {
+  items: Scan[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface Profile {
+  id: string;
+  title: string;
+  description: string;
+  default_mode: "passive" | "active";
+  icon: string;
+  modules: string[];
+  unavailable: string[];
+  filtered_in_passive: string[];
+}
+
+export interface ModuleInfo {
+  name: string;
+  title: string;
+  description: string;
+  activity: string;
+  phase: number;
+  needs_authorization: boolean;
+}
+
+export interface ToolInfo {
+  name: string;
+  binary: string;
+  phase: number;
+  purpose: string;
+  kind: string;
+  available: boolean;
+  path: string | null;
+  version: string | null;
+  note: string;
+  install_hint: string;
+}
+
+export interface Meta {
+  app: string;
+  version: string;
+  phase: number;
+  profiles: Profile[];
+  modules: ModuleInfo[];
+  tools: ToolInfo[];
+}
+
+export interface Health {
+  status: string;
+  app: string;
+  version: string;
+  phase: number;
+  instance_id: string;
+  pid: number;
+  started_at: string | null;
+  uptime_s: number;
+  db: { ok: boolean; revision: string | null; head: string | null; target: string };
+  orchestrator: { active_scans: number };
+}
+
+export interface DashboardStats {
+  total_scans: number;
+  scans_running: number;
+  domains_analyzed: number;
+  ip_addresses: number;
+  subdomains: number;
+  live_hosts: number;
+  waf_providers: number;
+  cdn_providers: number;
+  technologies: number;
+  findings: number;
+}
+
+export interface RecentScan {
+  id: number;
+  target: string;
+  target_kind: string;
+  profile: string;
+  mode: string;
+  status: ScanStatus;
+  created_at: string;
+  finished_at: string | null;
+  modules_total: number;
+  modules_done: number;
+  modules_failed: number;
+  progress_percent: number;
+}
+
+export interface Dashboard {
+  version: string;
+  phase: number;
+  stats: DashboardStats;
+  recent_scans: RecentScan[];
+  latest_subdomains: { hostname: string; dns_status: string | null; scan_id: number; last_seen_at: string | null }[];
+  latest_ip_addresses: { ip: string; asn: string | null; asn_org: string | null; country: string | null; scan_id: number; collected_at: string | null }[];
+  activity: { date: string; scans: number; completed: number }[];
+}
+
+export interface SettingItem {
+  key: string;
+  value: unknown;
+  is_secret: boolean;
+  is_set: boolean;
+  label: string;
+  help: string;
+  group: string;
+  type: "int" | "str" | "list_str";
+  choices: string[];
+  min: number | null;
+  max: number | null;
+}
+
+export interface AuditItem {
+  id: number;
+  ts: string | null;
+  actor: string;
+  action: string;
+  object_type: string | null;
+  object_id: string | null;
+  detail: Record<string, unknown> | null;
+  client: string | null;
+}
+
+export interface EvidenceRow {
+  id: number;
+  module: string | null;
+  kind: string;
+  source: string | null;
+  source_url: string | null;
+  note: string | null;
+  payload_json: unknown;
+  collected_at: string | null;
+}
+
+export interface FindingRow {
+  id: number;
+  module: string;
+  title: string;
+  description: string | null;
+  severity: string;
+  category: string | null;
+  classification: string;
+  confidence: string;
+  evidence_id: number | null;
+}
+
+export interface ScanResults {
+  scan: Scan;
+  domain: Record<string, unknown> | null;
+  dns_records: Record<string, unknown>[];
+  subdomains: Record<string, unknown>[];
+  ip_addresses: Record<string, unknown>[];
+  asn_information: Record<string, unknown>[];
+  waf_detections: Record<string, unknown>[];
+  cdn_detections: Record<string, unknown>[];
+  technologies: Record<string, unknown>[];
+  tls_certificates: Record<string, unknown>[];
+  email_security: Record<string, unknown>[];
+  related_assets: Record<string, unknown>[];
+  open_ports: Record<string, unknown>[];
+  findings: FindingRow[];
+  evidence: EvidenceRow[];
+}
+
+export interface GraphNode {
+  id: string;
+  type: string;
+  label: string;
+  data: Record<string, unknown>;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  data: Record<string, unknown>;
+}
+
+export interface ScanGraph {
+  scan_id: number;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  note: string;
+}
+
+export interface ReportFile {
+  name: string;
+  rel_path: string;
+  size_bytes: number;
+  modified_at: string | null;
+}
+
+export interface ReportGroup {
+  target: string;
+  scan: string;
+  files: ReportFile[];
+}
+
+export interface NewScanPayload {
+  target: string;
+  profile: string;
+  mode: "passive" | "active";
+  authorized: boolean;
+  modules?: string[];
+  scope_note?: string;
+  label?: string;
+  requested_by?: "web" | "cli";
+}

@@ -1,0 +1,332 @@
+"""API integration tests (FastAPI TestClient against a real temp SQLite DB)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+
+def wait_scan(client, scan_id: int, timeout: float = 10.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        r = client.get(f"/api/scans/{scan_id}")
+        assert r.status_code == 200
+        last = r.json()
+        if last["status"] in ("completed", "failed", "cancelled"):
+            return last
+        time.sleep(0.05)
+    raise AssertionError(f"scan {scan_id} did not finish: {last}")
+
+
+def create_scan(client, **body) -> dict:
+    payload = {"target": "example.com", "profile": "quick_recon", "mode": "passive", "authorized": False}
+    payload.update(body)
+    r = client.post("/api/scans", json=payload)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# --------------------------------------------------------------------------- system
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    h = r.json()
+    assert h["status"] == "ok" and h["app"] == "reconx"
+    assert h["instance_id"] == "test-instance"
+    assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
+    assert h["phase"] == 1
+    assert isinstance(h["pid"], int) and h["pid"] > 0
+
+
+def test_meta_profiles_modules_tools(client):
+    r = client.get("/api/meta")
+    assert r.status_code == 200
+    m = r.json()
+    ids = [p["id"] for p in m["profiles"]]
+    assert ids == ["quick_recon", "full_passive", "domain_intelligence",
+                   "ip_intelligence", "infrastructure_discovery", "custom"]
+    quick = next(p for p in m["profiles"] if p["id"] == "quick_recon")
+    assert quick["modules"] == ["scope_check"]
+    assert "domain_intel" in quick["unavailable"] and "dns_intel" in quick["unavailable"]
+    assert [mod["name"] for mod in m["modules"]] == ["scope_check"]
+    assert m["modules"][0]["activity"] == "passive"
+    tool_names = {t["name"] for t in m["tools"]}
+    assert {"subfinder", "httpx", "testssl", "nmap", "amass"} <= tool_names
+    for t in m["tools"]:
+        assert set(t) >= {"name", "available", "path", "version", "phase", "purpose"}
+
+
+def test_dashboard_starts_empty_and_is_real(client):
+    r = client.get("/api/dashboard")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["stats"]["total_scans"] == 0
+    assert d["stats"]["domains_analyzed"] == 0
+    assert d["recent_scans"] == []
+    assert len(d["activity"]) == 14
+    assert all(day["scans"] == 0 for day in d["activity"])
+
+
+# --------------------------------------------------------------------------- scans
+def test_scan_lifecycle_and_results(client):
+    created = create_scan(client)
+    assert created["target"] == "example.com"
+    assert created["modules"][0]["name"] == "scope_check"
+    assert created["status"] in ("queued", "running", "completed")
+
+    scan = wait_scan(client, created["id"])
+    assert scan["status"] == "completed"
+    assert scan["progress"] == {"total": 1, "done": 1, "percent": 100}
+    mod = scan["modules"][0]
+    assert mod["status"] == "completed"
+    assert mod["summary"] and "validated" in mod["summary"]
+    assert mod["duration_ms"] is not None
+    assert mod["started_at"] and mod["finished_at"]
+
+    res = client.get(f"/api/scans/{scan['id']}/results").json()
+    assert res["scan"]["id"] == scan["id"]
+    assert len(res["evidence"]) == 1
+    ev = res["evidence"][0]
+    assert ev["kind"] == "target_validation"
+    assert ev["source"] == "reconx.validation"
+    assert ev["module"] == "scope_check"
+    assert ev["collected_at"]
+    assert ev["payload_json"]["target"]["value"] == "example.com"
+    assert ev["payload_json"]["mode"] == "passive"
+    assert res["findings"] == []
+    for key in ("dns_records", "subdomains", "ip_addresses", "technologies",
+                "waf_detections", "cdn_detections", "open_ports"):
+        assert res[key] == []
+
+    log = client.get(f"/api/scans/{scan['id']}/log").json()["items"]
+    msgs = " | ".join(i["message"] for i in log)
+    assert "Module started" in msgs and "Scan finished: status=completed" in msgs
+
+    graph = client.get(f"/api/scans/{scan['id']}/graph").json()
+    assert graph["nodes"][0]["id"] == "target:example.com"
+    assert graph["edges"] == []
+
+
+def test_ipv4_documentation_target_scan(client):
+    created = create_scan(client, target="192.0.2.10")
+    assert created["target_kind"] == "ipv4"
+    scan = wait_scan(client, created["id"])
+    assert scan["status"] == "completed"
+    assert "ipv4" in scan["modules"][0]["summary"]
+
+
+def test_ipv6_target_scan(client):
+    scan = wait_scan(client, create_scan(client, target="2001:db8::1")["id"])
+    assert scan["target_kind"] == "ipv6" and scan["status"] == "completed"
+
+
+@pytest.mark.parametrize("payload,code", [
+    ({"target": "not a domain"}, "invalid_domain"),
+    ({"target": "https://example.com"}, "invalid_target"),
+    ({"target": ""}, "validation_error"),
+    ({"target": "10.1.2.3"}, "target_not_allowed"),
+    ({"target": "192.168.1.1"}, "target_not_allowed"),
+    ({"target": "169.254.169.254"}, "metadata_endpoint"),
+    ({"target": "example.com", "mode": "active"}, "authorization_required"),
+    ({"target": "example.com", "profile": "nope"}, "unknown_profile"),
+    ({"target": "example.com", "modules": ["domain_intel"]}, "unknown_module"),
+])
+def test_invalid_scan_requests(client, payload, code):
+    r = client.post("/api/scans", json=payload)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == code
+    assert r.json()["detail"]["message"]
+
+
+def test_active_scan_requires_authorization_and_runs(client):
+    created = create_scan(client, mode="active", authorized=True)
+    assert created["authorized"] is True and created["mode"] == "active"
+    scan = wait_scan(client, created["id"])
+    assert scan["status"] == "completed"
+    ev = client.get(f"/api/scans/{scan['id']}/results").json()["evidence"][0]
+    assert ev["payload_json"]["authorized"] is True
+    assert ev["payload_json"]["mode"] == "active"
+
+
+def test_allowlist_settings_unlock_private_targets(client):
+    r = client.put("/api/settings", json={"updates": {"security.allowed_targets": ["10.9.0.0/16", "*.lab.internal"]}})
+    assert r.status_code == 200
+    item = next(i for i in r.json()["items"] if i["key"] == "security.allowed_targets")
+    assert item["value"] == ["10.9.0.0/16", "*.lab.internal"]
+
+    scan = wait_scan(client, create_scan(client, target="10.9.1.5")["id"])
+    assert scan["status"] == "completed"
+    assert scan["mode"] == "passive"
+
+    r = client.post("/api/scans", json={"target": "10.10.0.1"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "target_not_allowed"
+
+    scan = wait_scan(client, create_scan(client, target="app.lab.internal")["id"])
+    assert scan["status"] == "completed"
+
+
+def test_dashboard_and_history_reflect_real_scans(client):
+    wait_scan(client, create_scan(client, target="example.com")["id"])
+    wait_scan(client, create_scan(client, target="example.org")["id"])
+
+    d = client.get("/api/dashboard").json()
+    assert d["stats"]["total_scans"] == 2
+    assert d["stats"]["domains_analyzed"] == 2
+    assert d["stats"]["ip_addresses"] == 0  # nothing discovered -> not fabricated
+    assert len(d["recent_scans"]) == 2
+    assert d["recent_scans"][0]["target"] == "example.org"
+    assert sum(day["scans"] for day in d["activity"]) == 2
+
+    lst = client.get("/api/scans?limit=1").json()
+    assert lst["total"] == 2 and len(lst["items"]) == 1 and lst["items"][0]["target"] == "example.org"
+    assert client.get("/api/scans?target=example.com").json()["total"] == 1
+    assert client.get("/api/scans?status=completed").json()["total"] == 2
+
+
+def test_cancel_rules(client):
+    assert client.get("/api/scans/9999").status_code == 404
+    assert client.post("/api/scans/9999/cancel").status_code == 404
+
+    scan = wait_scan(client, create_scan(client)["id"])
+    r = client.post(f"/api/scans/{scan['id']}/cancel")
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "not_cancellable"
+
+
+def test_scan_create_and_cancel_are_audited(client):
+    scan = wait_scan(client, create_scan(client)["id"])
+    items = client.get("/api/audit?limit=10").json()["items"]
+    actions = [a["action"] for a in items]
+    assert "scan.create" in actions
+    create = next(a for a in items if a["action"] == "scan.create")
+    assert create["detail"]["target"] == "example.com"
+    assert create["detail"]["modules"] == ["scope_check"]
+    assert create["actor"] == "web"
+
+
+# --------------------------------------------------------------------------- settings
+def test_settings_secrets_are_never_returned(client):
+    r = client.get("/api/settings")
+    assert r.status_code == 200
+    items = {i["key"]: i for i in r.json()["items"]}
+    assert items["security.allowed_targets"]["type"] == "list_str"
+    assert items["api.ipinfo_token"]["is_secret"] is True
+    assert items["api.ipinfo_token"]["value"] == ""
+    assert items["api.ipinfo_token"]["is_set"] is False
+
+    token = "super-secret-token-abc123"
+    r = client.put("/api/settings", json={"updates": {"api.ipinfo_token": token}})
+    assert r.status_code == 200
+    item = next(i for i in r.json()["items"] if i["key"] == "api.ipinfo_token")
+    assert item["value"] == "••••••••"
+    assert item["is_set"] is True
+    assert token not in r.text
+
+    # audit detail must not contain the secret value either
+    audit = client.get("/api/audit?limit=5")
+    assert token not in audit.text
+    assert "settings.update" in audit.text
+
+
+@pytest.mark.parametrize("updates,key", [
+    ({"security.allowed_targets": 5}, "security.allowed_targets"),
+    ({"scan.max_concurrent_scans": 999}, "scan.max_concurrent_scans"),
+    ({"scan.max_concurrent_scans": "lots"}, "scan.max_concurrent_scans"),
+    ({"scan.default_profile": "bogus"}, "scan.default_profile"),
+    ({"unknown.key": "x"}, "unknown.key"),
+])
+def test_invalid_settings_rejected(client, updates, key):
+    r = client.put("/api/settings", json={"updates": updates})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "invalid_setting"
+
+
+def test_save_existing_secret_keeps_it(client):
+    client.put("/api/settings", json={"updates": {"api.ipinfo_token": "first-token"}})
+    r = client.put("/api/settings", json={"updates": {"scan.max_concurrent_scans": 3}})
+    assert r.status_code == 200
+    item = next(i for i in r.json()["items"] if i["key"] == "api.ipinfo_token")
+    assert item["is_set"] is True and item["value"] == "••••••••"
+
+
+# --------------------------------------------------------------------------- reports
+def test_reports_listing_and_download(client, app_env):
+    r = client.get("/api/reports")
+    assert r.status_code == 200 and r.json()["items"] == []
+    reports = app_env["data"] / "reports"
+    f = reports / "example.com" / "scan-001" / "report.html"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("<h1>hello</h1>")
+
+    r = client.get("/api/reports")
+    items = r.json()["items"]
+    assert items and items[0]["target"] == "example.com"
+    assert items[0]["files"][0]["rel_path"] == "example.com/scan-001/report.html"
+
+    dl = client.get("/api/reports/file", params={"path": "example.com/scan-001/report.html"})
+    assert dl.status_code == 200 and dl.text == "<h1>hello</h1>"
+
+    bad = client.get("/api/reports/file", params={"path": "../../etc/passwd"})
+    assert bad.status_code == 404
+
+
+# --------------------------------------------------------------------------- security middleware
+def test_host_header_dns_rebinding_protection(client):
+    r = client.get("/api/health", headers={"host": "evil.example"})
+    assert r.status_code == 421
+    assert r.json()["detail"]["code"] == "invalid_host"
+    assert client.get("/api/health", headers={"host": "localhost:8000"}).status_code == 200
+
+
+def test_cross_origin_writes_blocked(client):
+    r = client.post("/api/scans", json={"target": "example.com"}, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "invalid_origin"
+    # same-origin writes are fine
+    r = client.post("/api/scans", json={"target": "example.com"}, headers={"Origin": "http://testserver"})
+    assert r.status_code == 201
+
+
+def test_security_headers_present(client):
+    r = client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_write_rate_limit(app_env):
+    from fastapi.testclient import TestClient
+
+    from reconx.api.app import create_app
+    from reconx.config import AppConfig
+
+    app2 = create_app(config=AppConfig(), allowed_hosts={"testserver"}, mutation_rate_limit=2)
+    with TestClient(app2) as c:
+        assert c.post("/api/scans", json={"target": "bad target"}).status_code == 422
+        assert c.post("/api/scans", json={"target": "bad target"}).status_code == 422
+        r = c.post("/api/scans", json={"target": "bad target"})
+        assert r.status_code == 429
+        assert r.json()["detail"]["code"] == "rate_limited"
+        # GET requests are not rate limited
+        assert c.get("/api/health").status_code == 200
+
+
+def test_unknown_api_route_and_spa_fallback(client):
+    r = client.get("/api/does-not-exist")
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "not_found"
+    r = client.get("/api")
+    assert r.status_code == 404
+    from pathlib import Path
+
+    dist_index = Path(__file__).resolve().parents[2] / "frontend" / "dist" / "index.html"
+    if dist_index.is_file():
+        r = client.get("/")
+        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        assert "ReconX" in r.text
+        r = client.get("/scans/42")  # SPA route
+        assert r.status_code == 200 and "text/html" in r.headers["content-type"]

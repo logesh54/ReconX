@@ -1,0 +1,15 @@
+# ReconX configuration (installed to ~/.config/reconx/config.toml)
+[server]
+# Bind address. Keep 127.0.0.1: the dashboard has no authentication and must
+# never be exposed to untrusted networks.
+host = "127.0.0.1"
+# Preferred port. If it is busy, `reconx start` falls back to the next free port
+# in 8001..8010 (use `reconx start --port N` for a strict port requirement).
+port = 8000
+
+[ui]
+# Open the dashboard in the default browser only after /api/health succeeds.
+open_browser = true
+
+[logging]
+level = "INFO"

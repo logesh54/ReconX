@@ -1,0 +1,119 @@
+"""Serialization helpers for API responses (timestamps are always UTC ISO-8601)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db.models import Scan, ScanLog, ScanModule
+
+
+def iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def duration_ms(start: datetime | None, end: datetime | None) -> int | None:
+    if start is None or end is None:
+        return None
+    return max(0, int((_as_utc(end) - _as_utc(start)).total_seconds() * 1000))
+
+
+def module_to_dict(m: ScanModule) -> dict:
+    details = m.details_json if isinstance(m.details_json, dict) else None
+    counts = (details or {}).get("counts") or {}
+    return {
+        "id": m.id,
+        "name": m.name,
+        "title": m.title,
+        "activity": m.activity,
+        "order_index": m.order_index,
+        "status": m.status,
+        "created_at": iso(m.created_at),
+        "started_at": iso(m.started_at),
+        "finished_at": iso(m.finished_at),
+        "duration_ms": m.duration_ms,
+        "summary": m.summary,
+        "error": m.error,
+        "counts": counts,
+        "details": details,
+    }
+
+
+def log_to_dict(l: ScanLog) -> dict:
+    return {
+        "id": l.id,
+        "ts": iso(l.created_at),
+        "module": l.module,
+        "level": l.level,
+        "message": l.message,
+    }
+
+
+def progress_of(mods: list[ScanModule]) -> dict:
+    total = len(mods)
+    done = sum(1 for m in mods if m.status in ("completed", "failed", "skipped", "cancelled"))
+    return {
+        "total": total,
+        "done": done,
+        "percent": 0 if total == 0 else int(round(done * 100 / total)),
+    }
+
+
+def scan_to_dict(db: Session, scan: Scan, *, include_modules: bool = True,
+                 include_logs: bool = False, full_logs: bool = False) -> dict:
+    mods = db.scalars(
+        select(ScanModule)
+        .where(ScanModule.scan_id == scan.id)
+        .order_by(ScanModule.order_index, ScanModule.id)
+    ).all()
+    data = {
+        "id": scan.id,
+        "target": scan.target_value,
+        "target_kind": scan.target_kind,
+        "profile": scan.profile,
+        "mode": scan.mode,
+        "status": scan.status,
+        "authorized": scan.authorized,
+        "scope_note": scan.scope_note,
+        "requested_by": scan.requested_by,
+        "cancel_requested": scan.cancel_requested,
+        "error": scan.error,
+        "options": scan.options_json or {},
+        "created_at": iso(scan.created_at),
+        "started_at": iso(scan.started_at),
+        "finished_at": iso(scan.finished_at),
+        "duration_ms": scan.duration_ms if hasattr(scan, "duration_ms") else duration_ms(scan.started_at, scan.finished_at),
+        "progress": progress_of(mods),
+    }
+    if include_modules:
+        data["modules"] = [module_to_dict(m) for m in mods]
+    if include_logs:
+        q = select(ScanLog).where(ScanLog.scan_id == scan.id).order_by(ScanLog.id.desc())
+        q = q.limit(1000) if full_logs else q.limit(100)
+        logs = list(reversed(db.scalars(q).all()))
+        data["logs"] = [log_to_dict(l) for l in logs]
+    return data
+
+
+def row_to_dict(obj, *, drop: tuple[str, ...] = ("raw_json",)) -> dict:
+    """Generic ORM row serializer for result tables."""
+    out: dict = {}
+    for col in obj.__table__.columns.keys():
+        if col in drop:
+            continue
+        val = getattr(obj, col)
+        if isinstance(val, datetime):
+            out[col] = iso(val)
+        else:
+            out[col] = val
+    return out

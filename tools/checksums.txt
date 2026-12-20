@@ -1,0 +1,5 @@
+# Pinned SHA-256 checksums for tools downloaded by ReconX installers.
+# Format: <sha256>  <name>@<version>  <url>
+# testssl.sh publishes no checksum files upstream, so the integrity pin lives here
+# (reviewed when bumping the version). install.sh refuses archives that do not match.
+23bb53d50ae093b89631e9fff547c087f632bf35f7a3d7dc78dd4ffff56cd779  testssl.sh@v3.2.5  https://github.com/testssl/testssl.sh/archive/refs/tags/v3.2.5.tar.gz
