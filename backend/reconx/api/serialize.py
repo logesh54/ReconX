@@ -105,6 +105,39 @@ def scan_to_dict(db: Session, scan: Scan, *, include_modules: bool = True,
     return data
 
 
+def domain_to_dict(d) -> dict:
+    return {
+        "id": d.id,
+        "scan_id": d.scan_id,
+        "name": d.name,
+        "registrar": d.registrar,
+        "registrar_iana_id": d.registrar_iana_id,
+        "registrar_url": d.registrar_url,
+        "created_date": d.created_date,
+        "updated_date": d.updated_date,
+        "expiration_date": d.expiration_date,
+        "statuses": d.statuses_json or [],
+        "nameservers": d.nameservers_json or [],
+        "dnssec": d.dnssec,
+        "redacted": bool(d.redacted),
+        "source_url": d.rdap_source,
+        "fetched_at": iso(d.fetched_at),
+    }
+
+
+def dns_record_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "name": r.name,
+        "record_type": r.record_type,
+        "ttl": r.ttl,
+        "values": r.values_json or [],
+        "source": r.source,
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def row_to_dict(obj, *, drop: tuple[str, ...] = ("raw_json",)) -> dict:
     """Generic ORM row serializer for result tables."""
     out: dict = {}

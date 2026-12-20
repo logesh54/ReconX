@@ -96,10 +96,12 @@ def env(tmp_path):
 
 # --------------------------------------------------------------------------- basics
 def test_version_help_and_unknown_command(env):
+    from reconx import __version__
+
     p = rx(env["data"], env["config"], "--version")
-    assert p.returncode == 0 and "reconx 0.1.0" in p.stdout
+    assert p.returncode == 0 and f"reconx {__version__}" in p.stdout
     p = rx(env["data"], env["config"], "version")
-    assert p.returncode == 0 and "0.1.0" in p.stdout
+    assert p.returncode == 0 and __version__ in p.stdout
     p = rx(env["data"], env["config"], "help")
     assert p.returncode == 0
     assert "Usage:" in p.stdout and "reconx scan <target>" in p.stdout and "reconx stop" in p.stdout

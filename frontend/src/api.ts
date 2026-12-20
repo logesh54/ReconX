@@ -1,6 +1,9 @@
 import type {
   AuditItem,
   Dashboard,
+  DnsDetail,
+  DnsSummaryItem,
+  DomainSnapshot,
   Health,
   Meta,
   NewScanPayload,
@@ -77,4 +80,8 @@ export const api = {
   audit: (limit = 20) => request<{ items: AuditItem[] }>("GET", `/api/audit?limit=${limit}`),
 
   reports: () => request<{ items: ReportGroup[]; reports_dir: string }>("GET", "/api/reports"),
+
+  intelDomain: () => request<{ items: DomainSnapshot[] }>("GET", "/api/intel/domain"),
+  intelDns: () => request<{ items: DnsSummaryItem[] }>("GET", "/api/intel/dns"),
+  intelDnsScan: (scanId: number) => request<DnsDetail>("GET", `/api/intel/dns/${scanId}`),
 };

@@ -126,6 +126,15 @@ export interface DashboardStats {
   cdn_providers: number;
   technologies: number;
   findings: number;
+  dns_records: number;
+}
+
+export interface LatestDomain {
+  name: string;
+  registrar: string | null;
+  expiration_date: string | null;
+  scan_id: number;
+  fetched_at: string | null;
 }
 
 export interface RecentScan {
@@ -148,6 +157,7 @@ export interface Dashboard {
   phase: number;
   stats: DashboardStats;
   recent_scans: RecentScan[];
+  latest_domains: LatestDomain[];
   latest_subdomains: { hostname: string; dns_status: string | null; scan_id: number; last_seen_at: string | null }[];
   latest_ip_addresses: { ip: string; asn: string | null; asn_org: string | null; country: string | null; scan_id: number; collected_at: string | null }[];
   activity: { date: string; scans: number; completed: number }[];
@@ -201,10 +211,28 @@ export interface FindingRow {
   evidence_id: number | null;
 }
 
+export interface ScanDomainResult {
+  id: number;
+  scan_id: number;
+  name: string;
+  registrar: string | null;
+  registrar_iana_id: string | null;
+  registrar_url: string | null;
+  created_date: string | null;
+  updated_date: string | null;
+  expiration_date: string | null;
+  statuses: string[];
+  nameservers: string[];
+  dnssec: boolean | null;
+  redacted: boolean;
+  source_url: string | null;
+  fetched_at: string | null;
+}
+
 export interface ScanResults {
   scan: Scan;
-  domain: Record<string, unknown> | null;
-  dns_records: Record<string, unknown>[];
+  domain: ScanDomainResult | null;
+  dns_records: DnsRecordRow[];
   subdomains: Record<string, unknown>[];
   ip_addresses: Record<string, unknown>[];
   asn_information: Record<string, unknown>[];
@@ -252,6 +280,91 @@ export interface ReportGroup {
   target: string;
   scan: string;
   files: ReportFile[];
+}
+
+/* ---- Domain / DNS intelligence (Phase 2) ---- */
+export interface DomainSnapshot {
+  id: number;
+  scan_id: number;
+  target: string;
+  name: string;
+  registrar: string | null;
+  registrar_iana_id: string | null;
+  registrar_url: string | null;
+  created_date: string | null;
+  updated_date: string | null;
+  expiration_date: string | null;
+  statuses: string[];
+  nameservers: string[];
+  dnssec: boolean | null;
+  redacted: boolean;
+  source_url: string | null;
+  fetched_at: string | null;
+  scan_created_at: string | null;
+}
+
+export interface DkimRecord {
+  selector: string;
+  record: string;
+  key_present: boolean;
+}
+
+export interface DnsSummaryItem {
+  scan_id: number;
+  target: string;
+  record_sets: number;
+  records: number;
+  types: Record<string, number>;
+  nameservers: string[];
+  provider: string | null;
+  dns_status: string | null;
+  dnssec: boolean | null;
+  spf: string | null;
+  dmarc: string | null;
+  dkim: DkimRecord[];
+  collected_at: string | null;
+  scan_created_at: string | null;
+}
+
+export interface DnsAnalysis {
+  domain: string;
+  dns_status: string;
+  provider: string | null;
+  nameservers: string[];
+  nameserver_ips: Record<string, string[]>;
+  a: string[];
+  aaaa: string[];
+  mx: string[];
+  soa: string[];
+  caa: string[];
+  srv: { name: string; target: string }[];
+  ptr: Record<string, string[]>;
+  dnssec: boolean;
+  ds_records: string[];
+  spf: string | null;
+  dmarc: string | null;
+  dkim: DkimRecord[];
+  txt: string[];
+  email_signals: { spf: boolean; dmarc: boolean; dkim_selectors: string[] };
+  queries: number;
+}
+
+export interface DnsRecordRow {
+  id: number;
+  name: string;
+  record_type: string;
+  ttl: number | null;
+  values: string[];
+  source: string | null;
+  collected_at: string | null;
+}
+
+export interface DnsDetail {
+  scan_id: number;
+  target: string;
+  scan_created_at: string | null;
+  analysis: DnsAnalysis | null;
+  records: DnsRecordRow[];
 }
 
 export interface NewScanPayload {

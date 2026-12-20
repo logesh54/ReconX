@@ -9,6 +9,8 @@ import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
 import About from "./pages/About";
 import IntelPage from "./pages/IntelPage";
+import DomainIntelPage from "./pages/DomainIntelPage";
+import DnsIntelPage from "./pages/DnsIntelPage";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -19,10 +21,7 @@ export default function App() {
         <Route path="scan/new" element={<NewScan />} />
         <Route path="scans" element={<ScanHistory />} />
         <Route path="scans/:id" element={<ScanDetail />} />
-        <Route
-          path="intel/domain"
-          element={<IntelPage title="Domain Intelligence" description="RDAP registration data, registrar, dates and nameservers." phase={2} />}
-        />
+        <Route path="intel/domain" element={<DomainIntelPage />} />
         <Route
           path="intel/ip"
           element={<IntelPage title="IP Intelligence" description="ASN, ownership, network prefix, geo and reverse DNS for observed IPs." phase={3} />}
@@ -31,10 +30,7 @@ export default function App() {
           path="intel/subdomains"
           element={<IntelPage title="Subdomain Discovery" description="Passive subdomain enumeration, DNS resolution and wildcard detection." phase={3} />}
         />
-        <Route
-          path="intel/dns"
-          element={<IntelPage title="DNS Intelligence" description="A, AAAA, MX, NS, TXT, SOA, CAA, PTR and SRV records with raw responses." phase={2} />}
-        />
+        <Route path="intel/dns" element={<DnsIntelPage />} />
         <Route
           path="intel/waf"
           element={<IntelPage title="WAF Detection" description="WAF provider identification with evidence and confidence." phase={4} />}

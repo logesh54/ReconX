@@ -36,7 +36,7 @@ from ...db.models import (
 from ...modules import registry
 from ..deps import get_db
 from ..schemas import ScanCreate
-from ..serialize import log_to_dict, row_to_dict, scan_to_dict
+from ..serialize import dns_record_to_dict, domain_to_dict, log_to_dict, row_to_dict, scan_to_dict
 
 log = logging.getLogger("reconx.api.scans")
 router = APIRouter(tags=["scans"])
@@ -227,8 +227,13 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
     ]
     return {
         "scan": scan_to_dict(db, scan),
-        "domain": row_to_dict(domain) if domain else None,
-        "dns_records": rows(DnsRecord),
+        "domain": domain_to_dict(domain) if domain else None,
+        "dns_records": [
+            dns_record_to_dict(r)
+            for r in db.scalars(
+                select(DnsRecord).where(DnsRecord.scan_id == scan_id).order_by(DnsRecord.id)
+            ).all()
+        ],
         "subdomains": rows(Subdomain),
         "ip_addresses": rows(IpAddress),
         "asn_information": rows(AsnInformation),

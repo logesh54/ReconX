@@ -327,14 +327,84 @@ export default function ScanDetail() {
         </div>
       </div>
 
+      {/* RDAP domain registration */}
+      {results?.domain && (
+        <div className="card mt-4 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-200">Domain registration (RDAP)</h2>
+            {results.domain.redacted && (
+              <span className="chip border-amber-500/40 bg-amber-500/10 text-amber-300">redacted / partial</span>
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-4 md:grid-cols-4">
+            <SummaryItem label="Registrar">{results.domain.registrar ?? "—"}</SummaryItem>
+            <SummaryItem label="IANA ID">{results.domain.registrar_iana_id ?? "—"}</SummaryItem>
+            <SummaryItem label="Registered">{results.domain.created_date ?? "—"}</SummaryItem>
+            <SummaryItem label="Expires">{results.domain.expiration_date ?? "—"}</SummaryItem>
+          </div>
+          {(results.domain.statuses.length > 0 || results.domain.nameservers.length > 0) && (
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              {results.domain.statuses.map((s) => (
+                <span key={s} className="chip border-line bg-navy-900/60 text-slate-300">{s}</span>
+              ))}
+              {results.domain.nameservers.map((n) => (
+                <span key={n} className="chip border-blue-500/30 bg-blue-500/10 font-mono text-blue-200">{n}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* DNS records */}
+      {results && results.dns_records.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">DNS records</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.dns_records.length} record set{results.dns_records.length === 1 ? "" : "s"} · normalized from raw responses
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Type</th>
+                  <th className="text-right">TTL</th>
+                  <th>Value(s)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.dns_records.map((r) => (
+                  <tr key={r.id}>
+                    <td className="break-all align-top font-mono text-[12px] text-slate-200">{r.name}</td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-slate-300">{r.record_type}</span>
+                    </td>
+                    <td className="align-top text-right tabular-nums text-slate-400">{r.ttl ?? "—"}</td>
+                    <td className="align-top">
+                      <ul className="space-y-0.5 font-mono text-[11px] text-slate-300">
+                        {r.values.map((v, i) => (
+                          <li key={i} className="break-all">{v}</li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* other result sets summary */}
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
         {assetCounts.length === 0 ? (
           <p className="mt-2 text-[12px] text-slate-500">
-            No reconnaissance asset tables have rows for this scan yet. Module outputs (domain, DNS,
-            subdomains, IP intelligence, WAF/CDN, technologies, TLS, email, related assets, ports)
-            are populated from Phase 2 onwards.
+            No reconnaissance asset tables have rows for this scan. Subdomain, IP intelligence,
+            WAF/CDN, technology, TLS, email, related-asset and port outputs are populated from
+            Phase 3 onwards.
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">

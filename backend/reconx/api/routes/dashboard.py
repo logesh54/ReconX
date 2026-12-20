@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from ... import PHASE, __version__
 from ...db.models import (
     CdnDetection,
+    DnsRecord,
+    Domain,
     Finding,
     IpAddress,
     Scan,
@@ -84,6 +86,19 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
     latest_ips = db.scalars(
         select(IpAddress).order_by(IpAddress.id.desc()).limit(8)
     ).all()
+    latest_domains: list[dict] = []
+    seen_domains: set[str] = set()
+    for d in db.scalars(select(Domain).order_by(Domain.id.desc()).limit(40)).all():
+        if d.name in seen_domains:
+            continue
+        seen_domains.add(d.name)
+        latest_domains.append({
+            "name": d.name, "registrar": d.registrar,
+            "expiration_date": d.expiration_date, "scan_id": d.scan_id,
+            "fetched_at": iso(d.fetched_at),
+        })
+        if len(latest_domains) >= 6:
+            break
 
     return {
         "version": __version__,
@@ -111,8 +126,10 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
             ),
             "technologies": _count_distinct(db, Technology.name),
             "findings": int(db.scalar(select(func.count(Finding.id))) or 0),
+            "dns_records": int(db.scalar(select(func.count(DnsRecord.id))) or 0),
         },
         "recent_scans": recent,
+        "latest_domains": latest_domains,
         "latest_subdomains": [
             {"hostname": s.hostname, "dns_status": s.dns_status, "scan_id": s.scan_id,
              "last_seen_at": iso(s.last_seen_at or s.created_at)}

@@ -152,8 +152,10 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
         con.close()
 
     # installed launcher runs from the installed prefix
+    from reconx import __version__
+
     v = run([str(wrapper), "--version"], env=env)
-    assert v.returncode == 0 and "0.1.0" in v.stdout
+    assert v.returncode == 0 and __version__ in v.stdout
     st = run([str(wrapper), "status", "--json"], env=env)
     assert st.returncode == 3 and json.loads(st.stdout)["running"] is False
 

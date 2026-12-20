@@ -44,10 +44,10 @@ def post_custom(client, modules: list[str], target: str = "example.com") -> dict
 
 # --------------------------------------------------------------------------- planning
 def test_plan_modules_resolution():
-    planned, unavailable, filtered = registry.plan_modules("quick_recon", "passive")
-    assert [s.name for s in planned] == ["scope_check"]
-    assert unavailable == ["domain_intel", "dns_intel"]
-    assert filtered == []
+    plan_modules = registry.plan_modules("quick_recon", "passive")
+    planned, unavailable, filtered = plan_modules
+    assert [s.name for s in planned] == ["scope_check", "domain_intel", "dns_intel"]
+    assert unavailable == [] and filtered == []
 
     planned, unavailable, filtered = registry.plan_modules("infrastructure_discovery", "passive")
     assert [s.name for s in planned] == ["scope_check"]
@@ -124,7 +124,8 @@ def test_all_modules_failing_marks_scan_failed(client):
 
     try:
         registry.register(original_spec, failing_scope)
-        r = client.post("/api/scans", json={"target": "example.com", "profile": "quick_recon"})
+        # custom with no extra modules -> only scope_check is planned, so its failure fails the scan
+        r = client.post("/api/scans", json={"target": "example.com", "profile": "custom"})
         assert r.status_code == 201
         scan = wait_scan(client, r.json()["id"])
         assert scan["status"] == "failed"

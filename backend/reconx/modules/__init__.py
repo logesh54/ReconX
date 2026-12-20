@@ -1,7 +1,8 @@
 """Reconnaissance module registry.
 
-Phase 1 ships one real builtin module (`scope_check`). Later phases register
-their modules in `reconx.modules.builtin.*` without touching the core.
+Phase 1: `scope_check`. Phase 2: `domain_intel` (RDAP) and `dns_intel`.
+Later phases register their modules in `reconx.modules.builtin.*` without
+touching the core.
 """
 
 from .registry import (  # noqa: F401

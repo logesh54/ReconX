@@ -72,6 +72,10 @@ def logs_dir() -> Path:
     return data_dir() / "logs"
 
 
+def cache_dir() -> Path:
+    return data_dir() / "cache"
+
+
 def reports_dir() -> Path:
     return data_dir() / "reports"
 

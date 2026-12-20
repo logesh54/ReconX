@@ -36,7 +36,7 @@ def test_health(client):
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
     assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
-    assert h["phase"] == 1
+    assert h["phase"] == 2
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 
@@ -48,10 +48,14 @@ def test_meta_profiles_modules_tools(client):
     assert ids == ["quick_recon", "full_passive", "domain_intelligence",
                    "ip_intelligence", "infrastructure_discovery", "custom"]
     quick = next(p for p in m["profiles"] if p["id"] == "quick_recon")
-    assert quick["modules"] == ["scope_check"]
-    assert "domain_intel" in quick["unavailable"] and "dns_intel" in quick["unavailable"]
-    assert [mod["name"] for mod in m["modules"]] == ["scope_check"]
-    assert m["modules"][0]["activity"] == "passive"
+    assert quick["modules"] == ["scope_check", "domain_intel", "dns_intel"]
+    assert quick["unavailable"] == []
+    full = next(p for p in m["profiles"] if p["id"] == "full_passive")
+    assert full["modules"] == ["scope_check", "domain_intel", "dns_intel"]
+    assert "subdomain_discovery" in full["unavailable"]
+    assert [mod["name"] for mod in m["modules"]] == ["scope_check", "domain_intel", "dns_intel"]
+    assert [mod["activity"] for mod in m["modules"]] == ["passive", "passive", "passive"]
+    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2]
     tool_names = {t["name"] for t in m["tools"]}
     assert {"subfinder", "httpx", "testssl", "nmap", "amass"} <= tool_names
     for t in m["tools"]:
@@ -73,21 +77,25 @@ def test_dashboard_starts_empty_and_is_real(client):
 def test_scan_lifecycle_and_results(client):
     created = create_scan(client)
     assert created["target"] == "example.com"
-    assert created["modules"][0]["name"] == "scope_check"
+    assert [m["name"] for m in created["modules"]] == ["scope_check", "domain_intel", "dns_intel"]
     assert created["status"] in ("queued", "running", "completed")
 
     scan = wait_scan(client, created["id"])
     assert scan["status"] == "completed"
-    assert scan["progress"] == {"total": 1, "done": 1, "percent": 100}
-    mod = scan["modules"][0]
-    assert mod["status"] == "completed"
-    assert mod["summary"] and "validated" in mod["summary"]
-    assert mod["duration_ms"] is not None
-    assert mod["started_at"] and mod["finished_at"]
+    assert scan["progress"] == {"total": 3, "done": 3, "percent": 100}
+    mods = {m["name"]: m for m in scan["modules"]}
+    assert mods["scope_check"]["status"] == "completed"
+    assert "validated" in mods["scope_check"]["summary"]
+    assert mods["domain_intel"]["status"] == "completed"
+    assert "Example Registrar, Inc." in mods["domain_intel"]["summary"]
+    assert mods["dns_intel"]["status"] == "completed"
+    assert "DNS resolved" in mods["dns_intel"]["summary"]
+    for m in scan["modules"]:
+        assert m["duration_ms"] is not None
+        assert m["started_at"] and m["finished_at"]
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
     assert res["scan"]["id"] == scan["id"]
-    assert len(res["evidence"]) == 1
     ev = res["evidence"][0]
     assert ev["kind"] == "target_validation"
     assert ev["source"] == "reconx.validation"
@@ -95,14 +103,24 @@ def test_scan_lifecycle_and_results(client):
     assert ev["collected_at"]
     assert ev["payload_json"]["target"]["value"] == "example.com"
     assert ev["payload_json"]["mode"] == "passive"
-    assert res["findings"] == []
-    for key in ("dns_records", "subdomains", "ip_addresses", "technologies",
+
+    kinds = [e["kind"] for e in res["evidence"]]
+    assert kinds.count("target_validation") == 1
+    assert kinds.count("rdap_domain") == 1
+    assert kinds.count("dns_response") == 13
+    assert kinds.count("dns_analysis") == 1
+    assert res["domain"]["registrar"] == "Example Registrar, Inc."
+    assert len(res["dns_records"]) == 13
+    assert res["findings"] == []  # the fixture domain has clean DNS signals
+    for key in ("subdomains", "ip_addresses", "technologies",
                 "waf_detections", "cdn_detections", "open_ports"):
         assert res[key] == []
 
     log = client.get(f"/api/scans/{scan['id']}/log").json()["items"]
     msgs = " | ".join(i["message"] for i in log)
     assert "Module started" in msgs and "Scan finished: status=completed" in msgs
+    assert "RDAP: registrar=Example Registrar, Inc." in msgs
+    assert "DNS: status=resolved" in msgs
 
     graph = client.get(f"/api/scans/{scan['id']}/graph").json()
     assert graph["nodes"][0]["id"] == "target:example.com"
@@ -114,7 +132,11 @@ def test_ipv4_documentation_target_scan(client):
     assert created["target_kind"] == "ipv4"
     scan = wait_scan(client, created["id"])
     assert scan["status"] == "completed"
-    assert "ipv4" in scan["modules"][0]["summary"]
+    mods = {m["name"]: m for m in scan["modules"]}
+    assert "ipv4" in mods["scope_check"]["summary"]
+    assert mods["domain_intel"]["status"] == "skipped"
+    assert mods["dns_intel"]["status"] == "skipped"
+    assert scan["progress"]["percent"] == 100
 
 
 def test_ipv6_target_scan(client):
@@ -131,7 +153,7 @@ def test_ipv6_target_scan(client):
     ({"target": "169.254.169.254"}, "metadata_endpoint"),
     ({"target": "example.com", "mode": "active"}, "authorization_required"),
     ({"target": "example.com", "profile": "nope"}, "unknown_profile"),
-    ({"target": "example.com", "modules": ["domain_intel"]}, "unknown_module"),
+    ({"target": "example.com", "modules": ["subdomain_discovery"]}, "unknown_module"),
 ])
 def test_invalid_scan_requests(client, payload, code):
     r = client.post("/api/scans", json=payload)
@@ -174,10 +196,13 @@ def test_dashboard_and_history_reflect_real_scans(client):
     d = client.get("/api/dashboard").json()
     assert d["stats"]["total_scans"] == 2
     assert d["stats"]["domains_analyzed"] == 2
+    assert d["stats"]["dns_records"] == 26  # 13 DNS record sets per domain scan (real DB count)
     assert d["stats"]["ip_addresses"] == 0  # nothing discovered -> not fabricated
     assert len(d["recent_scans"]) == 2
     assert d["recent_scans"][0]["target"] == "example.org"
     assert sum(day["scans"] for day in d["activity"]) == 2
+    assert {x["name"] for x in d["latest_domains"]} == {"example.com", "example.org"}
+    assert all(x["registrar"] == "Example Registrar, Inc." for x in d["latest_domains"])
 
     lst = client.get("/api/scans?limit=1").json()
     assert lst["total"] == 2 and len(lst["items"]) == 1 and lst["items"][0]["target"] == "example.org"
@@ -202,7 +227,7 @@ def test_scan_create_and_cancel_are_audited(client):
     assert "scan.create" in actions
     create = next(a for a in items if a["action"] == "scan.create")
     assert create["detail"]["target"] == "example.com"
-    assert create["detail"]["modules"] == ["scope_check"]
+    assert create["detail"]["modules"] == ["scope_check", "domain_intel", "dns_intel"]
     assert create["actor"] == "web"
 
 

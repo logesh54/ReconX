@@ -1,0 +1,57 @@
+{
+ "objectClassName": "domain",
+ "ldhName": "PARTIAL.EXAMPLE",
+ "status": [
+  "client hold",
+  "pending delete"
+ ],
+ "events": [
+  {
+   "eventAction": "registration",
+   "eventDate": "2019-05-05T00:00:00Z"
+  }
+ ],
+ "secureDNS": {
+  "delegationSigned": true,
+  "dsData": [
+   {
+    "keyTag": 1,
+    "algorithm": 13,
+    "digestType": 2,
+    "digest": "AA"
+   }
+  ]
+ },
+ "entities": [
+  {
+   "objectClassName": "entity",
+   "handle": "REG-2",
+   "roles": [
+    "registrar"
+   ],
+   "vcardArray": [
+    "vcard",
+    [
+     [
+      "version",
+      {},
+      "text",
+      "4.0"
+     ],
+     [
+      "fn",
+      {},
+      "text",
+      "Partial Registrar LLC"
+     ],
+     [
+      "url",
+      {},
+      "uri",
+      "https://registrar.example.test"
+     ]
+    ]
+   ]
+  }
+ ]
+}

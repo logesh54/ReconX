@@ -34,7 +34,7 @@ from ..db.migrate import upgrade
 from ..logging_setup import setup_logging
 from ..paths import ensure_data_dirs, frontend_dist
 from .routes import audit as audit_routes
-from .routes import dashboard, health, meta, reports, scans
+from .routes import dashboard, health, intel, meta, reports, scans
 from .routes import settings as settings_routes
 
 log = logging.getLogger("reconx.api")
@@ -181,7 +181,7 @@ def create_app(
                                 "message": f"{loc}: {msg}" if loc else msg}},
         )
 
-    for r in (health.router, meta.router, dashboard.router, scans.router,
+    for r in (health.router, meta.router, dashboard.router, intel.router, scans.router,
               settings_routes.router, audit_routes.router, reports.router):
         app.include_router(r, prefix="/api")
 

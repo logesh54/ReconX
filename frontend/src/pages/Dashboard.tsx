@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Cloud,
   Cpu,
+  Database,
   GitBranch,
   Globe,
   PlusCircle,
@@ -75,10 +76,11 @@ export default function Dashboard() {
         </Link>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
         <StatCard label="Total Scans" value={s.total_scans} icon={Activity}
           hint={s.scans_running > 0 ? `${s.scans_running} running now` : "all time"} />
         <StatCard label="Domains Analyzed" value={s.domains_analyzed} icon={Globe} />
+        <StatCard label="DNS Records" value={s.dns_records} icon={Database} />
         <StatCard label="IP Addresses" value={s.ip_addresses} icon={Server} />
         <StatCard label="Subdomains" value={s.subdomains} icon={GitBranch} />
         <StatCard label="Live Hosts" value={s.live_hosts} icon={Wifi} />
@@ -200,14 +202,33 @@ export default function Dashboard() {
 
         <div className="card p-5">
           <h2 className="text-sm font-semibold text-slate-200">Latest Discovered Assets</h2>
-          {data.latest_subdomains.length === 0 && data.latest_ip_addresses.length === 0 ? (
+          {data.latest_domains.length === 0 && data.latest_subdomains.length === 0 && data.latest_ip_addresses.length === 0 ? (
             <p className="mt-3 text-[12px] leading-relaxed text-slate-500">
               {hasScans
                 ? "No assets discovered yet. Reconnaissance modules populate this list as they complete."
-                : "Discovered subdomains and IP addresses will appear here once reconnaissance modules run."}
+                : "Analyzed domains, subdomains and IP addresses will appear here once reconnaissance modules run."}
             </p>
           ) : (
             <div className="mt-3 space-y-4">
+              {data.latest_domains.length > 0 && (
+                <div>
+                  <div className="label">Domains</div>
+                  <ul className="space-y-1.5 text-[12px]">
+                    {data.latest_domains.map((d) => (
+                      <li key={d.name} className="flex items-start justify-between gap-2">
+                        <span className="min-w-0">
+                          <span className="block truncate font-mono text-slate-300">{d.name}</span>
+                          <span className="block truncate text-[11px] text-slate-500">
+                            {d.registrar ?? "registrar unknown"}
+                            {d.expiration_date ? ` · expires ${d.expiration_date.slice(0, 10)}` : ""}
+                          </span>
+                        </span>
+                        <Link to={`/scans/${d.scan_id}`} className="shrink-0 text-blue-300">#{d.scan_id}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {data.latest_subdomains.length > 0 && (
                 <div>
                   <div className="label">Subdomains</div>

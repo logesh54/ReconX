@@ -1,0 +1,33 @@
+{
+ "objectClassName": "domain",
+ "handle": "REDACTED-DOMAIN-1",
+ "ldhName": "REDACTED.EXAMPLE",
+ "status": [
+  "active"
+ ],
+ "secureDNS": {
+  "delegationSigned": false
+ },
+ "notices": [
+  {
+   "title": "RDAP Redaction",
+   "description": [
+    "Registration data for this domain is redacted for privacy."
+   ],
+   "links": []
+  },
+  {
+   "title": "Terms of Service",
+   "description": [
+    "By using this service you agree to the terms."
+   ],
+   "links": [
+    {
+     "rel": "terms-of-service",
+     "href": "https://example.test/tos",
+     "type": "text/html"
+    }
+   ]
+  }
+ ]
+}

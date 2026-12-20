@@ -4,14 +4,16 @@ Local-first cybersecurity reconnaissance platform for **authorized** domain and 
 intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
 SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
 
-> **Build status: Phase 1 of 7 complete.** The platform (API, database, dashboard,
-> launcher, installer, orchestrator, reporting skeleton) is functional and tested.
-> Phase 1 ships one real module — `scope_check` — which validates target syntax,
-> scope/allowlist rules and authorization and stores that as evidence. The
-> reconnaissance modules (RDAP, DNS, subdomains, IP intelligence, WAF/CDN,
-> fingerprinting, TLS, email, related assets, port/service) land in Phases 2–6;
-> report generation + scan comparison land in Phase 7. The dashboard reports
-> what is actually registered and never fabricates data.
+> **Build status: Phase 2 of 7 complete (v0.2.0).** Passive **domain intelligence**
+> (RDAP: registrar, key dates, statuses, nameservers, DNSSEC) and **DNS intelligence**
+> (A/AAAA/MX/NS/TXT/SOA/CAA/SRV/DS, DMARC + DKIM TXT, PTR, provider inference, raw
+> responses as evidence) are live and wired into the dashboard, the scan detail page and
+> dedicated Domain Intelligence / DNS Intelligence pages. The orchestrator, database,
+> launcher, installer, reporting skeleton and the Phase 1 platform are unchanged in
+> contract. Subdomain discovery + IP intelligence land in Phase 3; WAF/CDN/HTTP/tech in
+> Phase 4; TLS + email security in Phase 5; ports/related assets/graph enrichment in
+> Phase 6; reports + comparison in Phase 7. The dashboard reports only what is actually
+> registered and stored — never fabricated data.
 
 ---
 
@@ -26,7 +28,8 @@ sudo ./install.sh
 
 reconx                 # start backend, wait for health, open the dashboard
 reconx status
-reconx scan example.com --wait
+reconx scan example.com --wait                 # quick_recon: scope_check + RDAP + DNS
+reconx scan example.com -p domain_intelligence --wait
 reconx stop
 ```
 
@@ -146,12 +149,31 @@ confirmation modal, custom modules), Scan History (filters, live progress), Scan
 (per-module timeline, counts, findings, evidence payloads, execution log, cancel),
 Infrastructure Graph (evidence-derived React Flow canvas with export), Reports (listing),
 Settings (allowlist, concurrency, optional API keys — write-only secrets, audit trail),
-About (tool availability matrix, modules, limitations). Intelligence pages are wired in
-the navigation with honest empty states until their modules land in Phases 2–6.
+About (tool availability matrix, modules, limitations). **Domain Intelligence** and
+**DNS Intelligence** are live Phase 2 pages backed by `/api/intel/domain` and
+`/api/intel/dns` (latest snapshot per domain, record-type filters, search, CSV/JSON
+export, DNSSEC + provider + SPF/DMARC/DKIM signals); the remaining intelligence pages
+are wired in the navigation with honest empty states until their modules land in
+Phases 3–6. The dashboard adds a DNS-records counter and a latest-domains list, and the
+scan detail page renders the RDAP registration block + DNS record table for completed
+scans.
 
 API: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `/graph`,
-`/log`, `/cancel`), `/api/settings`, `/api/audit`, `/api/reports`, `/api/tools` via
-`/api/meta`. OpenAPI docs at `/api/docs`.
+`/log`, `/cancel`), `/api/intel/domain`, `/api/intel/dns` (+ `/{scan_id}`), `/api/settings`,
+`/api/audit`, `/api/reports`, tool availability via `/api/meta`. OpenAPI docs at `/api/docs`.
+
+### Phase 2 intelligence modules
+
+| Module | Activity | Data | Persistence |
+|---|---|---|---|
+| `domain_intel` (phase 2, order 10, timeout 60 s) | passive (RDAP HTTP) | RDAP domain object via IANA bootstrap (7-day disk cache) with `rdap.org` fallback: registrar name + IANA ID + URL, registration / last-changed / expiration dates, EPP statuses, nameservers, DNSSEC (`secureDNS.delegationSigned`) | `domains` row (normalized) + raw RDAP JSON in `evidence` (`rdap_domain`) and `domains.raw_json`; 404 → `rdap_lookup` evidence, module completed with “no registration data”, no row invented; missing/redacted data → NULLs + `redacted=true`; transport/5xx errors fail only this module |
+| `dns_intel` (phase 2, order 20, timeout 100 s) | passive (DNS resolver) | A, AAAA, MX, NS, TXT, SOA, CAA, DS; common SRV services (`_sip._tcp`, `_xmpp-server._tcp`, …); `_dmarc` TXT; 10 common DKIM selectors; NS address lookups; PTR for resolved addresses | one `dns_records` row per non-empty record set (normalized `values_json` + raw response) plus `dns_response` evidence per record-bearing query and one `dns_analysis` evidence (provider, DNSSEC, SPF/DMARC/DKIM signals, resolution status); findings are `informational`/`observation` only |
+
+`quick_recon` = `scope_check` → `domain_intel` → `dns_intel`. Domain modules skip
+themselves cleanly (`status=skipped`) for IPv4/IPv6 targets. DNS provider inference
+(Cloudflare, Route 53, GoDaddy, Namecheap, Google Cloud DNS, Azure DNS, NS1, UltraDNS,
+DigitalOcean, …) is explicitly labelled heuristic. A redacted/partial RDAP answer is
+flagged rather than filled with guesses.
 
 ---
 
@@ -290,16 +312,34 @@ Test layout:
 | `tests/test_orchestrator.py` | module failure isolation, timeout, all-failed scan, evidence/findings, cancel running/queued, restart reconciliation, concurrency semaphore, profile resolution |
 | `tests/test_launcher.py` | real backend subprocess: start/status/stop/restart, duplicate-instance protection, stale PID cleanup, foreign PID safety, port fallback/strict port, browser opens only after health (+ no duplicate tab, `--no-browser`), scan/scans/reports/tools/update CLI, db migrate/backup/restore CLI |
 | `tests/test_install.py` | `fetch_testssl.sh` checksum verify/mismatch/skip + pinned hash consistency, full prefix install (copy, venv, DB init, launcher, start, scan, backup) and uninstall (preserve vs `--purge`), non-ReconX launcher protection |
+| `tests/test_domain_intel.py` | RDAP parser on real/redacted/partial/malformed fixtures, IANA bootstrap suffix matching + cache/fetch/stale fallback, fetch fallback chain (bootstrap → rdap.org, 404 authoritative), runner: persistence + evidence, 404 no-row path, 5xx module-failure isolation, redacted flag, IP-target skip |
+| `tests/test_dns_intel.py` | TXT unquoting, provider inference (label boundaries), query plan/dedupe/deadline/exception isolation, analysis of full/NXDOMAIN/missing-signal collections, DKIM empty-key detection, runner: 13 stored record sets + raw-response evidence, NXDOMAIN observation, provider/DNSSEC/SPF/DMARC findings, DKIM observation |
+| `tests/test_intel_api.py` | `/api/intel/domain` + `/api/intel/dns` latest-snapshot/dedupe/filters, DNS detail + 404, scans without DNS rows excluded, dashboard DNS-records + latest-domains widgets |
+
+All tests run fully offline: an autouse fixture in `conftest.py` replaces the RDAP fetch
+and DNS collection with deterministic fake data (`make_fake_rdap`, `make_fake_dns`); parser
+and fetch/collector unit tests use the captured real functions with fake HTTP/resolver
+transports. Live network verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md`).
 
 Live checks used during development: `example.com` passive scan, `192.0.2.10`,
 sparse/dense `reconx status`, installer runs.
 
 ---
 
-## Known limitations (Phase 1)
+## Known limitations (Phase 2)
 
-* Only the `scope_check` module is registered; the other profiles report their
-  not-yet-registered modules under `unavailable` (shown honestly in the API/UI).
+* Registered modules: `scope_check`, `domain_intel`, `dns_intel`. Profiles still list
+  later-phase modules under `unavailable` (shown honestly in the API/UI).
+* DNS SRV and DKIM are bounded probes (common service prefixes / 10 common selectors) —
+  records outside those labels are not guessed.
+* DNS provider identification is a heuristic from NS hostnames (informational finding,
+  confidence medium); it does not prove ownership.
+* RDAP registries that redact data yield `redacted=true` rows with NULL fields; no
+  fallback to scraping registrar websites is attempted.
+* DNS answers come from the system resolver (answers may be cached); the raw DNS
+  message is stored per record-bearing query.
+* Email-security analysis in Phase 2 is limited to presence observations
+  (SPF/DMARC/DKIM records in DNS); full analysis lands in Phase 5.
 * No report files yet (`reconx reports` shows an empty state; Phase 7).
 * Scan diff/comparison UI is not present yet (Phase 7).
 * Python threads cannot be force-killed: after a module timeout the scan continues but
@@ -315,10 +355,11 @@ sparse/dense `reconx status`, installer runs.
 
 ## Roadmap
 
-| Phase | Scope |
-|---|---|
-| 2 | RDAP domain intelligence, DNS intelligence (A/AAAA/MX/NS/TXT/SOA/CAA/SRV), dashboard widgets |
-| 3 | Passive subdomain discovery (subfinder/amass/assetfinder/crt.sh), DNS resolution, wildcard detection, IP intelligence (RDAP/Team Cymru/ipinfo/ip-api) |
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Platform: API, DB/migrations/backups, dashboard, launcher CLI, installer, orchestrator, `scope_check` | ✅ done (v0.1.0) |
+| 2 | RDAP domain intelligence, DNS intelligence (A/AAAA/MX/NS/TXT/SOA/CAA/SRV/DS, DMARC/DKIM, PTR), Domain + DNS pages, dashboard widgets | ✅ done (v0.2.0) |
+| 3 | Passive subdomain discovery (subfinder/amass/assetfinder/crt.sh), DNS resolution, wildcard detection, IP intelligence (RDAP/Team Cymru/ipinfo/ip-api) | next |
 | 4 | WAF (wafw00f), CDN detection, HTTP analysis (httpx), technology fingerprinting (WhatWeb) |
 | 5 | TLS/SSL analysis (openssl + testssl.sh), email security (SPF/DMARC/DKIM), HTTP observations |
 | 6 | Authorized port/service discovery (naabu/nmap), related assets, evidence-only asset graph |
