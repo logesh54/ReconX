@@ -960,13 +960,111 @@ export default function ScanDetail() {
         </div>
       )}
 
+      {/* Open ports */}
+      {results && results.open_ports.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Open ports &amp; services</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.open_ports.length} open port{results.open_ports.length === 1 ? "" : "s"} · naabu top-100 TCP + nmap -sV (authorized)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Host IP</th>
+                  <th>Port</th>
+                  <th>Proto</th>
+                  <th>State</th>
+                  <th>Service</th>
+                  <th>Product</th>
+                  <th>Version</th>
+                  <th>Banner</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.open_ports.map((p) => (
+                  <tr key={p.id}>
+                    <td className="align-top whitespace-nowrap font-mono text-[11px] text-slate-200">{p.ip}</td>
+                    <td className="align-top font-mono text-[12px] text-slate-100">{p.port}</td>
+                    <td className="align-top text-[11px] text-slate-400">{p.protocol}</td>
+                    <td className="align-top">
+                      <span className="chip border-emerald-500/40 bg-emerald-500/10 text-[11px] text-emerald-300">{p.state}</span>
+                    </td>
+                    <td className="align-top text-[12px] text-slate-200">{p.service ?? "—"}</td>
+                    <td className="align-top text-[11px] text-slate-300">{p.product ?? "—"}</td>
+                    <td className="align-top font-mono text-[11px] text-blue-200">{p.version ?? "—"}</td>
+                    <td className="align-top max-w-[230px] break-all text-[11px] text-slate-400">{p.banner ?? "—"}</td>
+                    <td className="align-top text-[11px] text-slate-500">{p.source ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Related assets */}
+      {results && results.related_assets.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Related assets</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.related_assets.length} row{results.related_assets.length === 1 ? "" : "s"} · passive evidence links (relationship does not imply ownership)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Asset</th>
+                  <th>Type</th>
+                  <th>Relationship</th>
+                  <th>Confidence</th>
+                  <th>Source</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.related_assets.map((r) => (
+                  <tr key={r.id}>
+                    <td className="align-top break-words font-mono text-[12px] text-slate-100">{r.asset}</td>
+                    <td className="align-top text-[11px] text-slate-400">{r.asset_type ?? "—"}</td>
+                    <td className="align-top">
+                      <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-300">{r.relationship_type ?? "—"}</span>
+                    </td>
+                    <td className="align-top">
+                      <span className={`chip border text-[11px] ${r.confidence === "high" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-amber-500/40 bg-amber-500/10 text-amber-300"}`}>
+                        {r.confidence}
+                      </span>
+                    </td>
+                    <td className="align-top break-all text-[11px] text-slate-400">{r.discovery_source ?? "—"}</td>
+                    <td className="align-top">
+                      <ul className="max-w-[300px] space-y-0.5 text-[11px] text-slate-400">
+                        {Object.entries(r.evidence ?? {}).map(([k, v]) => (
+                          <li key={k} className="break-words">
+                            <span className="text-slate-500">{k}:</span>{" "}
+                            {Array.isArray(v) ? v.join(", ") : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v)}
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* other result sets summary */}
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
         {assetCounts.length === 0 ? (
           <p className="mt-2 text-[12px] text-slate-500">
-            No additional reconnaissance asset tables have rows for this scan. Related-asset and port
-            outputs will appear here once their Phase 6 modules are implemented.
+            No additional reconnaissance asset tables have rows for this scan.
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">

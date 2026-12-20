@@ -8,11 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...db.models import (CdnDetection, DnsRecord, Domain, EmailSecurity, Evidence, IpAddress, Scan,
-                         Subdomain, Technology, TlsCertificate, WafDetection)
+from ...db.models import (CdnDetection, DnsRecord, Domain, EmailSecurity, Evidence, IpAddress, OpenPort,
+                         RelatedAsset, Scan, Subdomain, Technology, TlsCertificate, WafDetection)
 from ..deps import get_db
-from ..serialize import (cdn_to_dict, email_to_dict, ip_to_dict, iso, subdomain_to_dict,
-                         technology_to_dict, tls_to_dict, waf_to_dict)
+from ..serialize import (cdn_to_dict, email_to_dict, ip_to_dict, iso, open_port_to_dict,
+                         related_asset_to_dict, subdomain_to_dict, technology_to_dict, tls_to_dict,
+                         waf_to_dict)
 
 router = APIRouter(tags=["intel"])
 
@@ -426,6 +427,89 @@ def intel_email(limit: int = Query(200, ge=1, le=1000), target: str | None = Que
                 continue
             seen.add(r.domain)
             items.append(_email_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _port_item(r: OpenPort, scan: Scan | None) -> dict:
+    item = open_port_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/ports")
+def intel_ports(limit: int = Query(1000, ge=1, le=5000), target: str | None = Query(None, max_length=253),
+                scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest observation per (ip, port, protocol) (or all rows of one scan)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(OpenPort).where(OpenPort.scan_id == scan_id)
+                          .order_by(OpenPort.ip, OpenPort.port)).all()
+        return {"items": [_port_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[tuple[str, str, int, str]] = set()
+    scan_ids = list(db.scalars(select(OpenPort.scan_id).distinct().order_by(OpenPort.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(OpenPort).where(OpenPort.scan_id == sid)
+                          .order_by(OpenPort.ip, OpenPort.port)).all()
+        for r in rows:
+            key = (scan.target_value, r.ip, r.port, r.protocol)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(_port_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _related_item(r: RelatedAsset, scan: Scan | None) -> dict:
+    item = related_asset_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/related")
+def intel_related(limit: int = Query(500, ge=1, le=2000), target: str | None = Query(None, max_length=253),
+                  scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest related-asset rows per (asset, relationship) or every row of one scan."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(RelatedAsset).where(RelatedAsset.scan_id == scan_id)
+                          .order_by(RelatedAsset.asset)).all()
+        return {"items": [_related_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    scan_ids = list(db.scalars(select(RelatedAsset.scan_id).distinct()
+                               .order_by(RelatedAsset.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(RelatedAsset).where(RelatedAsset.scan_id == sid)
+                          .order_by(RelatedAsset.asset)).all()
+        for r in rows:
+            key = (scan.target_value, r.asset.lower(), r.relationship_type or "")
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(_related_item(r, scan))
             if len(items) >= limit:
                 return {"items": items}
     return {"items": items}

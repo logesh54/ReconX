@@ -10,6 +10,8 @@ import type {
   IpSnapshot,
   Meta,
   NewScanPayload,
+  OpenPortSnapshot,
+  RelatedAssetSnapshot,
   ReportGroup,
   Scan,
   ScanGraph,
@@ -98,4 +100,6 @@ export const api = {
   intelTechnology: () => request<{ items: TechnologySnapshot[] }>("GET", "/api/intel/technology"),
   intelTls: () => request<{ items: TlsSnapshot[] }>("GET", "/api/intel/tls"),
   intelEmail: () => request<{ items: EmailSnapshot[] }>("GET", "/api/intel/email"),
+  intelPorts: () => request<{ items: OpenPortSnapshot[] }>("GET", "/api/intel/ports"),
+  intelRelated: () => request<{ items: RelatedAssetSnapshot[] }>("GET", "/api/intel/related"),
 };

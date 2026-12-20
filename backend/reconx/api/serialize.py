@@ -280,6 +280,37 @@ def email_to_dict(r) -> dict:
     }
 
 
+def open_port_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "ip": r.ip,
+        "port": r.port,
+        "protocol": r.protocol,
+        "state": r.state,
+        "service": r.service,
+        "product": r.product,
+        "version": r.version,
+        "banner": r.banner,
+        "source": r.source,
+        "collected_at": iso(r.collected_at),
+    }
+
+
+def related_asset_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "asset": r.asset,
+        "asset_type": r.asset_type,
+        "relationship_type": r.relationship_type,
+        "discovery_source": r.discovery_source,
+        "evidence": r.evidence_json or {},
+        "confidence": r.confidence,
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def row_to_dict(obj, *, drop: tuple[str, ...] = ("raw_json",)) -> dict:
     """Generic ORM row serializer for result tables."""
     out: dict = {}

@@ -36,7 +36,7 @@ def test_health(client):
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
     assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
-    assert h["phase"] == 5
+    assert h["phase"] == 6
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 
@@ -52,27 +52,30 @@ def test_meta_profiles_modules_tools(client):
     assert quick["unavailable"] == []
     full = next(p for p in m["profiles"] if p["id"] == "full_passive")
     assert full["modules"] == ["scope_check", "domain_intel", "dns_intel",
-                               "subdomain_discovery", "ip_intel", "cdn_detection", "email_security"]
-    assert full["unavailable"] == ["related_assets"]
+                               "subdomain_discovery", "ip_intel", "cdn_detection", "email_security",
+                               "related_assets"]
+    assert full["unavailable"] == []
     ip_prof = next(p for p in m["profiles"] if p["id"] == "ip_intelligence")
     assert ip_prof["modules"] == ["scope_check", "ip_intel"]
     assert ip_prof["unavailable"] == []
     infra = next(p for p in m["profiles"] if p["id"] == "infrastructure_discovery")
     assert infra["modules"] == ["scope_check", "subdomain_discovery", "http_analysis",
-                                "tech_fingerprint", "cdn_detection", "waf_detection", "tls_analysis"]
-    assert infra["unavailable"] == ["port_service"]
+                                "tech_fingerprint", "cdn_detection", "waf_detection", "tls_analysis",
+                                "port_service"]
+    assert infra["unavailable"] == []
     assert [mod["name"] for mod in m["modules"]] == [
         "scope_check", "domain_intel", "dns_intel", "subdomain_discovery", "ip_intel",
         "http_analysis", "tech_fingerprint", "cdn_detection", "waf_detection",
-        "tls_analysis", "email_security"]
+        "tls_analysis", "email_security", "port_service", "related_assets"]
     assert [mod["activity"] for mod in m["modules"]] == [
         "passive", "passive", "passive", "passive", "passive",
-        "contact", "contact", "passive", "contact", "contact", "passive"]
-    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5]
+        "contact", "contact", "passive", "contact", "contact", "passive", "contact", "passive"]
+    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 6, 6]
     auth = {mod["name"]: mod["needs_authorization"] for mod in m["modules"]}
     assert auth["http_analysis"] is True and auth["cdn_detection"] is False
     assert auth["waf_detection"] is True and auth["ip_intel"] is False
     assert auth["tls_analysis"] is True and auth["email_security"] is False
+    assert auth["port_service"] is True and auth["related_assets"] is False
     tool_names = {t["name"] for t in m["tools"]}
     assert {"subfinder", "httpx", "testssl", "nmap", "amass"} <= tool_names
     for t in m["tools"]:
@@ -170,7 +173,6 @@ def test_ipv6_target_scan(client):
     ({"target": "169.254.169.254"}, "metadata_endpoint"),
     ({"target": "example.com", "mode": "active"}, "authorization_required"),
     ({"target": "example.com", "profile": "nope"}, "unknown_profile"),
-    ({"target": "example.com", "modules": ["related_assets"]}, "unknown_module"),
     ({"target": "example.com", "modules": ["not_a_module"]}, "unknown_module"),
 ])
 def test_invalid_scan_requests(client, payload, code):

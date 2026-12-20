@@ -197,4 +197,4 @@ def test_phase4_active_profile_requires_authorization(client):
     assert created["mode"] == "active" and created["authorized"] is True
     assert [m["name"] for m in created["modules"]] == [
         "scope_check", "subdomain_discovery", "http_analysis", "tech_fingerprint",
-        "cdn_detection", "waf_detection", "tls_analysis"]
+        "cdn_detection", "waf_detection", "tls_analysis", "port_service"]

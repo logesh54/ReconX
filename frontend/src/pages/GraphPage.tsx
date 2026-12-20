@@ -16,28 +16,44 @@ function layout(graph: ScanGraph): { nodes: Node[]; edges: Edge[] } {
       pos.set(n.id, { x: 0, y: 0 });
     }
   });
+  const RING: Record<string, number> = { ip: 0.66, port: 0.42, related: 1.0 };
   others.forEach((n, i) => {
     const angle = (2 * Math.PI * i) / Math.max(1, others.length) - Math.PI / 2;
-    const ring = n.type === "ip" ? radius * 0.62 : radius;
+    const ring = radius * (RING[n.type ?? ""] ?? 0.86);
     pos.set(n.id, { x: Math.cos(angle) * ring, y: Math.sin(angle) * ring });
   });
 
-  const nodes: Node[] = graph.nodes.map((n) => ({
-    id: n.id,
-    position: pos.get(n.id) ?? { x: 0, y: 0 },
-    data: { label: n.label },
-    style: {
-      background: n.type === "target" ? "#1d4ed8" : "#0d1628",
-      color: "#e2e8f5",
-      border: `1px solid ${n.type === "target" ? "#60a5fa" : n.type === "ip" ? "#0e7490" : "#2c4270"}`,
-      borderRadius: 10,
-      fontSize: 11,
-      fontWeight: 600,
-      padding: "8px 10px",
-      width: 190,
-      textAlign: "center" as const,
-    },
-  }));
+  const NODE_STYLE: Record<string, { border: string; bg: string }> = {
+    target: { border: "#60a5fa", bg: "#1d4ed8" },
+    ip: { border: "#0e7490", bg: "#0d1628" },
+    subdomain: { border: "#2c4270", bg: "#0d1628" },
+    cdn: { border: "#0ea5e9", bg: "#082f49" },
+    waf: { border: "#f97316", bg: "#431407" },
+    technology: { border: "#8b5cf6", bg: "#2e1065" },
+    certificate: { border: "#10b981", bg: "#022c22" },
+    port: { border: "#eab308", bg: "#422006" },
+    related: { border: "#ec4899", bg: "#500724" },
+  };
+
+  const nodes: Node[] = graph.nodes.map((n) => {
+    const look = NODE_STYLE[n.type ?? ""] ?? NODE_STYLE.subdomain;
+    return {
+      id: n.id,
+      position: pos.get(n.id) ?? { x: 0, y: 0 },
+      data: { label: n.label },
+      style: {
+        background: look.bg,
+        color: "#e2e8f5",
+        border: `1px solid ${look.border}`,
+        borderRadius: 10,
+        fontSize: 11,
+        fontWeight: 600,
+        padding: "8px 10px",
+        width: 190,
+        textAlign: "center" as const,
+      },
+    };
+  });
   const edges: Edge[] = graph.edges.map((e) => ({
     id: e.id,
     source: e.source,

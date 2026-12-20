@@ -128,6 +128,8 @@ export interface DashboardStats {
   tls_hosts: number;
   email_domains: number;
   email_dmarc_missing: number;
+  open_ports: number;
+  related_assets: number;
   findings: number;
   dns_records: number;
 }
@@ -480,6 +482,33 @@ export interface EmailRow {
   collected_at: string | null;
 }
 
+export interface OpenPortRow {
+  id: number;
+  scan_id: number;
+  ip: string;
+  port: number;
+  protocol: string;
+  state: string;
+  service: string | null;
+  product: string | null;
+  version: string | null;
+  banner: string | null;
+  source: string | null;
+  collected_at: string | null;
+}
+
+export interface RelatedAssetRow {
+  id: number;
+  scan_id: number;
+  asset: string;
+  asset_type: string | null;
+  relationship_type: string | null;
+  discovery_source: string | null;
+  evidence: Record<string, unknown>;
+  confidence: string;
+  collected_at: string | null;
+}
+
 export interface ScanResults {
   scan: Scan;
   domain: ScanDomainResult | null;
@@ -493,8 +522,8 @@ export interface ScanResults {
   technologies: TechnologyRow[];
   tls_certificates: TlsRow[];
   email_security: EmailRow[];
-  related_assets: Record<string, unknown>[];
-  open_ports: Record<string, unknown>[];
+  related_assets: RelatedAssetRow[];
+  open_ports: OpenPortRow[];
   findings: FindingRow[];
   evidence: EvidenceRow[];
 }
@@ -637,6 +666,17 @@ export interface SubdomainSnapshot extends SubdomainRow {
 }
 
 export interface IpSnapshot extends IpRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+/* ---- Phase 6 snapshots ---- */
+export interface OpenPortSnapshot extends OpenPortRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface RelatedAssetSnapshot extends RelatedAssetRow {
   target: string | null;
   scan_created_at: string | null;
 }

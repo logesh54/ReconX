@@ -44,6 +44,8 @@ from ..serialize import (
     email_to_dict,
     ip_to_dict,
     log_to_dict,
+    open_port_to_dict,
+    related_asset_to_dict,
     row_to_dict,
     scan_to_dict,
     subdomain_to_dict,
@@ -299,8 +301,18 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
                 select(EmailSecurity).where(EmailSecurity.scan_id == scan_id).order_by(EmailSecurity.domain)
             ).all()
         ],
-        "related_assets": rows(RelatedAsset),
-        "open_ports": rows(OpenPort),
+        "related_assets": [
+            related_asset_to_dict(x)
+            for x in db.scalars(
+                select(RelatedAsset).where(RelatedAsset.scan_id == scan_id).order_by(RelatedAsset.asset)
+            ).all()
+        ],
+        "open_ports": [
+            open_port_to_dict(x)
+            for x in db.scalars(
+                select(OpenPort).where(OpenPort.scan_id == scan_id).order_by(OpenPort.ip, OpenPort.port)
+            ).all()
+        ],
         "findings": findings,
         "evidence": evidence,
     }
@@ -357,6 +369,81 @@ def scan_graph(scan_id: int, db: Session = Depends(get_db)) -> dict:
             add_edge(target_node_id, iid, "scanned_address", "ip_intel")
         elif raw.get("origin") == "dns":
             add_edge(target_node_id, iid, "resolves_to", "dns_resolution")
+
+    # ---- Phase 4-6 enrichment: CDN, WAF, technologies, certificates, ports, related assets
+    from urllib.parse import urlparse as _urlparse
+
+    def _host_from_url(url: str | None) -> str:
+        try:
+            return (_urlparse(url or "").hostname or "").lower()
+        except ValueError:
+            return ""
+
+    def host_node(hostname: str) -> str:
+        host = (hostname or "").strip().lower()
+        if host == scan.target_value:
+            return target_node_id
+        sid = f"subdomain:{host}"
+        if sid not in nodes:
+            nodes[sid] = {"id": sid, "type": "subdomain", "label": host,
+                          "data": {"dns_status": None, "sources": [], "enriched": True}}
+        return sid
+
+    for cdn_row in db.scalars(select(CdnDetection).where(CdnDetection.scan_id == scan_id)).all():
+        if cdn_row.detected and cdn_row.provider:
+            pid = f"cdn:{cdn_row.provider}"
+            if pid not in nodes:
+                nodes[pid] = {"id": pid, "type": "cdn", "label": f"CDN: {cdn_row.provider}",
+                              "data": {"provider": cdn_row.provider}}
+            add_edge(host_node(cdn_row.hostname), pid, "served_via_cdn", "cdn_detection")
+
+    for waf_row in db.scalars(select(WafDetection).where(WafDetection.scan_id == scan_id)).all():
+        host = _host_from_url(waf_row.url)
+        if waf_row.detected and waf_row.provider and host:
+            pid = f"waf:{waf_row.provider}"
+            if pid not in nodes:
+                nodes[pid] = {"id": pid, "type": "waf", "label": f"WAF: {waf_row.provider}",
+                              "data": {"provider": waf_row.provider}}
+            add_edge(host_node(host), pid, "protected_by_waf", "waf_detection")
+
+    tech_edges = 0
+    for t in db.scalars(select(Technology).where(Technology.scan_id == scan_id).order_by(Technology.id)).all():
+        host = _host_from_url(t.url)
+        if not host or t.confidence != "confirmed" or tech_edges >= 30:
+            continue
+        tid = f"tech:{(t.name or '').lower()}"
+        if tid not in nodes:
+            nodes[tid] = {"id": tid, "type": "technology", "label": t.name,
+                          "data": {"name": t.name, "version": t.version, "category": t.category}}
+        add_edge(host_node(host), tid, "uses_technology", "tech_fingerprint")
+        tech_edges += 1
+
+    for cert in db.scalars(select(TlsCertificate).where(TlsCertificate.scan_id == scan_id)).all():
+        cid = f"certificate:{cert.id}"
+        nodes[cid] = {"id": cid, "type": "certificate", "label": cert.subject or cert.hostname,
+                      "data": {"hostname": cert.hostname, "issuer": cert.issuer,
+                               "valid_until": cert.valid_until, "san": cert.san_json or [],
+                               "hsts": cert.hsts}}
+        add_edge(host_node(cert.hostname), cid, "presents_certificate", "tls_analysis")
+
+    for op in db.scalars(select(OpenPort).where(OpenPort.scan_id == scan_id)).all():
+        iid = f"ip:{op.ip}"
+        if iid not in nodes:
+            nodes[iid] = {"id": iid, "type": "ip", "label": op.ip, "data": {"ip": op.ip}}
+        pid = f"port:{op.ip}:{op.protocol}:{op.port}"
+        nodes[pid] = {"id": pid, "type": "port",
+                      "label": f"{op.port}/{op.protocol}" + (f" {op.service}" if op.service else ""),
+                      "data": {"ip": op.ip, "port": op.port, "protocol": op.protocol, "state": op.state,
+                               "service": op.service, "product": op.product, "version": op.version}}
+        add_edge(iid, pid, "exposes", "port_service")
+
+    for ra in db.scalars(select(RelatedAsset).where(RelatedAsset.scan_id == scan_id)).all():
+        rid = f"related:{ra.asset_type}:{ra.asset}"
+        if rid not in nodes:
+            nodes[rid] = {"id": rid, "type": "related", "label": ra.asset,
+                          "data": {"asset_type": ra.asset_type, "relationship": ra.relationship_type,
+                                   "confidence": ra.confidence, "discovery_source": ra.discovery_source}}
+        add_edge(target_node_id, rid, ra.relationship_type or "related_asset", "related_assets")
 
     return {
         "scan_id": scan_id,

@@ -11,6 +11,8 @@ import {
   Globe,
   Lock,
   Mail,
+  Link2,
+  Network,
   PlusCircle,
   Server,
   Shield,
@@ -93,6 +95,10 @@ export default function Dashboard() {
           hint={s.tls_hosts > 0 ? "certificates analysed" : "active TLS scan required"} />
         <StatCard label="Email Domains" value={s.email_domains} icon={Mail}
           hint={s.email_domains > 0 ? `${s.email_dmarc_missing} without DMARC` : "passive scan required"} />
+        <StatCard label="Open Ports" value={s.open_ports} icon={Network}
+          hint={s.open_ports > 0 ? "observed by authorized scans" : "active port scan required"} />
+        <StatCard label="Related Assets" value={s.related_assets} icon={Link2}
+          hint={s.related_assets > 0 ? "external assets linked by evidence" : "no related assets yet"} />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-3">

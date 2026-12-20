@@ -299,7 +299,7 @@ def test_runner_collects_domain_and_evidence(client):
     assert r.status_code == 201
     created = r.json()
     assert [m["name"] for m in created["modules"]] == ["scope_check", "domain_intel", "dns_intel",
-                                                        "email_security"]
+                                                        "email_security", "related_assets"]
 
     scan = wait_scan(client, created["id"])
     assert scan["status"] == "completed"

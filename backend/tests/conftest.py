@@ -753,3 +753,74 @@ def offline_phase5(monkeypatch):
     monkeypatch.setattr(_tls_mod, "check_hsts", _fake_check_hsts)
     monkeypatch.setattr(_tls_mod, "run_testssl", _fake_run_testssl)
     monkeypatch.setattr(_email_mod, "dns_lookup", _fake_email_dns_lookup)
+
+
+# ===================================================================== Phase 6
+from reconx.modules.builtin import port_service as _port_mod  # noqa: E402
+from reconx.modules.builtin import related_assets as _related_mod  # noqa: E402
+
+REAL_PORT_RESOLVE_IPS = _port_mod.resolve_host_ips
+REAL_PORT_PARSE_NAABU = _port_mod.parse_naabu_json
+REAL_PORT_PARSE_NMAP = _port_mod.parse_nmap_xml
+REAL_PORT_RUN_NAABU = _port_mod.run_naabu
+REAL_PORT_RUN_NMAP = _port_mod.run_nmap
+REAL_RELATED_REGISTRABLE = _related_mod.registrable_domain
+
+
+def make_fake_nmap_xml(ports: list[tuple[int, str, str, str, str]]) -> str:
+    """Build minimal nmap XML: (port, proto, service, product, version) -> open port."""
+    chunks = []
+    for port, proto, svc, prod, ver in ports:
+        chunks.append(
+            f'<port protocol="{proto}" portid="{port}"><state state="open" reason="syn-ack"/>'
+            f'<service name="{svc}" product="{prod}" version="{ver}" method="probed" conf="10"/>'
+            f'<script id="probe" output="x"/></port>'
+        )
+    return ('<?xml version="1.0"?><nmaprun scanner="nmap" args="nmap -sT">'
+            '<host starttime="1"><status state="up"/><address addr="192.0.2.55" addrtype="ipv4"/>'
+            '<ports>' + "".join(chunks) + '</ports></host></nmaprun>')
+
+
+def _fake_port_resolve(host: str, *, allowlist=None) -> tuple[list[str], list[str], str | None]:
+    table = {
+        "example.com": (["192.0.2.55", "192.0.2.56"], [], None),
+        "www.example.com": (["192.0.2.81"], [], None),
+        "api.example.com": (["192.0.2.82"], [], None),
+        "dev.example.com": (["192.0.2.82"], [], None),
+        "ghost.example.com": ([], ["203.0.113.250"],
+                              "blocked: resolved address(es) 203.0.113.250 are outside the allowlisted scope"),
+    }
+    return table.get(host, (["192.0.2.99"], [], None))
+
+
+def _fake_run_naabu(ip: str, *, timeout_s: float = 60.0) -> dict:
+    table = {"192.0.2.55": [80, 443, 8443], "192.0.2.56": [22, 80], "192.0.2.82": [8443]}
+    ports = list(table.get(ip, []))
+    return {"tool": "naabu", "installed": True, "ok": True, "ports": ports, "error": None,
+            "argv": ["naabu", "-host", ip]}
+
+
+def _fake_run_nmap(ip: str, ports: list[int] | None = None, *, timeout_s: float = 110.0) -> dict:
+    services = {
+        22: ("ssh", "OpenSSH", "9.1"),
+        80: ("http", "nginx", "1.24.0"),
+        443: ("https", "nginx", "1.24.0"),
+        8443: ("https-alt", "Jetty", "11.0.18"),
+    }
+    requested = sorted(set(ports)) if ports else [22, 80, 443, 8443]
+    out = []
+    for port in requested:
+        if port in services:
+            svc, prod, ver = services[port]
+            out.append({"port": port, "protocol": "tcp", "state": "open", "service": svc,
+                        "product": prod, "version": ver, "banner": f"{svc} {prod} {ver}"[:200]})
+    return {"tool": "nmap", "installed": True, "ok": True, "ports": out, "error": None,
+            "argv": ["nmap", "-sT", ip]}
+
+
+@pytest.fixture(autouse=True)
+def offline_phase6(monkeypatch):
+    """Replace Phase 6 port-scan network seams with deterministic fakes for all tests."""
+    monkeypatch.setattr(_port_mod, "resolve_host_ips", _fake_port_resolve)
+    monkeypatch.setattr(_port_mod, "run_naabu", _fake_run_naabu)
+    monkeypatch.setattr(_port_mod, "run_nmap", _fake_run_nmap)

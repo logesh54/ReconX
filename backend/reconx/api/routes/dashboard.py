@@ -16,6 +16,8 @@ from ...db.models import (
     EmailSecurity,
     Finding,
     IpAddress,
+    OpenPort,
+    RelatedAsset,
     Scan,
     ScanModule,
     Subdomain,
@@ -132,6 +134,8 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
             "email_dmarc_missing": sum(
                 1 for r in db.scalars(select(EmailSecurity)).all() if not r.dmarc_json
             ),
+            "open_ports": int(db.scalar(select(func.count(OpenPort.id))) or 0),
+            "related_assets": _count_distinct(db, RelatedAsset.asset),
             "findings": int(db.scalar(select(func.count(Finding.id))) or 0),
             "dns_records": int(db.scalar(select(func.count(DnsRecord.id))) or 0),
         },

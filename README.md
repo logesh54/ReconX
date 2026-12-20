@@ -4,16 +4,16 @@ Local-first cybersecurity reconnaissance platform for **authorized** domain and 
 intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
 SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
 
-> **Build status: Phase 5 of 7 complete (v0.5.0).** Authorized **TLS/SSL analysis**
-> (certificate subject/issuer/SAN/validity/chain, protocol-version handshakes, HSTS and
-> testssl.sh observation findings) and passive **email security** analysis (SPF, DMARC,
-> DKIM selectors, MX, DNSSEC delegation, spoofing-exposure observation) are live, with the
-> **TLS/SSL Analysis** and **Email Security** pages, scan-detail tables and
-> `/api/intel/tls` + `/api/intel/email`. Phases 1–4 (platform, RDAP/DNS, subdomains/IP
-> intel, HTTP/tech/WAF/CDN) are unchanged in contract. TLS is a contact module: active
-> mode + explicit authorization, public in-scope hosts only. Ports/related assets/graph
-> enrichment land in Phase 6; reports + comparison in Phase 7. The dashboard reports only
-> what is actually stored.
+> **Build status: Phase 6 of 7 complete (v0.6.0).** Authorized **port & service
+> discovery** (naabu top-100 TCP connect scan + nmap `-sV` version detection; allowlist-aware
+> IP resolution, metadata endpoints never allowed) and passive **related assets**
+> (nameserver/mail/CNAME domains, external certificate SANs, ASNs mined from the scan's own
+> evidence — no new network requests) are live, with the **Related Assets** page,
+> scan-detail open-ports / related-assets tables, `/api/intel/ports` + `/api/intel/related`,
+> dashboard counters and expanded evidence-only graph (CDN, WAF, technologies, certificates,
+> ports, related assets). All 13 planned modules are registered (0 unavailable). Phase 7
+> remains: report generation (HTML/PDF/JSON/CSV/XLSX + evidence folder), scan comparison and
+> final acceptance. The dashboard reports only what is actually stored.
 
 ---
 
@@ -33,7 +33,7 @@ reconx scan example.com -p domain_intelligence --wait
 reconx scan 1.1.1.1 -p ip_intelligence --wait
 reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
 reconx scan example.com -p domain_intelligence --wait  # RDAP + DNS + email security (SPF/DMARC/DKIM)
-reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait
+reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
 reconx stop
 ```
 
@@ -159,19 +159,21 @@ Detection**, **Technology Fingerprinting**, **TLS/SSL Analysis** and **Email Sec
 are live pages backed by `/api/intel/domain`, `/api/intel/dns`, `/api/intel/subdomains`,
 `/api/intel/ip`, `/api/intel/waf`, `/api/intel/cdn`, `/api/intel/technology`,
 `/api/intel/tls` and `/api/intel/email` (latest snapshot per asset, filters, search,
-CSV/JSON export); the Related Assets page remains an honest empty state until Phase 6.
-The dashboard tracks DNS records, subdomains, live hosts, IP addresses, WAF/CDN
-providers, technologies, TLS hosts and email domains (with missing-DMARC counts) and
-findings from real rows, and the scan detail page renders RDAP registration, DNS records,
-subdomains, IP intelligence, ASN, HTTP/HTTPS analysis, WAF, CDN, technology, TLS and
-email-security tables for completed scans.
+CSV/JSON export); **Related Assets** is live on `/api/intel/related` (relationship
+filters, evidence lines, CSV/JSON), and open ports are exposed on `/api/intel/ports`.
+Every intelligence page in the sidebar is now live. The dashboard tracks DNS records,
+subdomains, live hosts, IP addresses, WAF/CDN providers, technologies, TLS hosts, email
+domains (with missing-DMARC counts), open ports and related assets plus findings from
+real rows, and the scan detail page renders RDAP registration, DNS records, subdomains,
+IP intelligence, ASN, HTTP/HTTPS analysis, WAF, CDN, technology, TLS, email-security,
+open-ports & services and related-assets tables for completed scans.
 
 API: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `/graph`,
 `/log`, `/cancel`), `/api/intel/domain`, `/api/intel/dns` (+ `/{scan_id}`),
 `/api/intel/subdomains`, `/api/intel/ip` (+ `/{scan_id}`), `/api/intel/waf`,
 `/api/intel/cdn`, `/api/intel/technology`, `/api/intel/tls`, `/api/intel/email`,
-`/api/settings`, `/api/audit`, `/api/reports`, tool availability via `/api/meta`.
-OpenAPI docs at `/api/docs`.
+`/api/intel/ports`, `/api/intel/related`, `/api/settings`, `/api/audit`, `/api/reports`,
+tool availability via `/api/meta`. OpenAPI docs at `/api/docs`.
 
 ### Phase 2 intelligence modules
 
@@ -219,9 +221,10 @@ names only (no values). Contact modules are filtered out in passive mode and ref
 run unless the scan is `mode=active` with `authorized=true`.
 
 `infrastructure_discovery` (active) = `scope_check → subdomain_discovery → http_analysis →
-tech_fingerprint → cdn_detection → waf_detection → tls_analysis` (+ `port_service`
-reported `unavailable`); `full_passive` runs `cdn_detection` + `email_security` (+
-`related_assets` unavailable); `domain_intelligence` adds `email_security`.
+tech_fingerprint → cdn_detection → waf_detection → tls_analysis → port_service`;
+`full_passive` = `scope_check → domain_intel → dns_intel → subdomain_discovery → ip_intel →
+cdn_detection → email_security → related_assets`; `domain_intelligence` = `scope_check →
+domain_intel → dns_intel → email_security → related_assets`. No module is unavailable.
 
 ### Phase 5 TLS + email security modules
 
@@ -230,11 +233,19 @@ reported `unavailable`); `full_passive` runs `cdn_detection` + `email_security` 
 | `tls_analysis` (phase 5, order 80, timeout 300 s) | **contact** (active + `authorized=true`) | target apex + resolved subdomains (max 6 hosts): direct TLS handshake on port 443 per host (public-address guard via `web_utils.safe_resolve_ips`) → leaf certificate decoded by Python `ssl` (subject, issuer, SAN, valid_from/until, serial, chain via `get_unverified_chain`) + `openssl x509 -text` for signature algorithm/public-key type/bits; handshake attempted per protocol (TLSv1, TLSv1.1, TLSv1.2, TLSv1.3) recording negotiated cipher; HSTS read from one GET of the https root; **testssl.sh** (`--quiet --color 0 --warnings batch --jsonfile <tmp> --protocols --headers --server-defaults <apex>:443`, pinned v3.2.5, 150 s timeout) once per scan against the apex | `tls_certificates` row per host (subject, issuer, SAN, validity, chain, protocol list, ciphers, HSTS, raw JSON) + `tls_certificate` evidence per host + `testssl_raw` evidence + `tls_analysis` summary evidence. Confirmed findings: expired / not-yet-valid / expiring-soon, hostname mismatch, self-signed, legacy protocol handshake (TLSv1/TLSv1.1). Observations: TLS unavailable on 443, HSTS header not set, testssl.sh issues (severity as assigned by the tool, deduped per id/finding across IPs and per-cert suffixes; LOW–CRITICAL only, `--` and WARN skipped) |
 | `email_security` (phase 5, order 85, timeout 90 s) | **passive** (domain targets only) | dnspython lookups: MX, apex TXT (SPF), `_dmarc` TXT, 10 common DKIM selectors (`default, google, selector1, selector2, k1, s1, s2, mail, dkim, 20230601`), DS (DNSSEC). Parsers: MX preference/exchange, SPF mechanism/all-qualifier/lookup count/issues (multiple records, +all, softfail, neutral, no `all`, lookup>10), DMARC tags/policy/sp/pct/rua/issues (multiple, missing/invalid p, invalid pct), DKIM tags (key present/empty, k, h), DNSSEC = DS presence | `email_security` row per domain (mx, spf, dmarc, dkim list, dnssec, observations) + `email_dns` evidence (all 14 queries with rcode + records) + `email_analysis` evidence. Findings: missing SPF/DMARC, multiple SPF/DMARC records, `+all` allows all senders (medium), weak SPF policy, softfail policy, lookup limit (observation), DMARC p=none monitor-only, pct<100 (observation), missing/invalid policy/pct tags, DKIM empty-key records (single selector → one finding; several → one grouped finding, covering wildcard null DKIM records), no DKIM at common selectors (observation), DNSSEC not enabled (observation), no MX (observation), and `Potential email spoofing exposure` (medium **observation**, heuristic combining weak/missing SPF and missing/monitor-only DMARC; explicitly not proof of exploitability) |
 
-TLS protocol/cert checks are raw sockets through Python's `ssl` — certificate chain
-verification is disabled by design for analysis (validity, names and chain contents are
-parsed and reported), and handshake success for legacy protocols depends on both server
-and local OpenSSL policy. testssl.sh is optional: when missing the module records
-"testssl.sh not installed" and keeps certificate/protocol findings.
+### Phase 6 port scanning + related asset modules
+
+| Module | Activity | Data | Persistence |
+|---|---|---|---|
+| `port_service` (phase 6, order 90, timeout 420 s) | **contact** (active + `authorized=true`) | apex + resolved subdomains (max 3 hosts, 2 IPs/host, 3 IPs/scan). `resolve_host_ips` applies the target-validation allowlist policy (public OK; private/loopback/link-local/CGNAT/documentation need explicit `security.allowed_targets` entries; cloud metadata endpoints **never** allowed even allowlisted) and tools connect only to the vetted IP. **naabu** `-host <ip> -top-ports 100 -scan-type c -json -silent` discovers open TCP ports; **nmap** `-sT -Pn -n -sV --version-light -oX - --host-timeout` runs against the discovered ports (or `--top-ports 100` when naabu is missing/failed); XML parsed for service/product/version/banner. naabu ports kept without service details when nmap fails/missing. | `open_ports` row per open port (ip, port, protocol, state, service, product, version, banner, source) + `port_scan` evidence per host + `port_analysis` summary; one informational finding per host with open ports; an observation finding when a host is skipped by scope (blocked IPs recorded) |
+| `related_assets` (phase 6, order 95, timeout 60 s) | **passive** (no network) | Mines stored rows of the same scan: NS/MX/CNAME/SRV DNS records, RDAP nameservers, CDN CNAME targets, subdomain CNAMEs, certificate SANs outside scope, ASNs of analysed IPs. Nameserver/mail/SRV hosts reduce to base domains (`registrable_domain`, multi-label suffix aware); in-scope names excluded; duplicates merge hosts/sources; high = direct fact, medium = derived base domain | `related_assets` rows per (asset, relationship: nameserver_domain / mail_exchange_domain / cname_target / certificate_san / srv_target_domain / ip_network) + `related_assets_analysis` evidence; informational summary finding + observation for external certificate SANs; cap 150 (`truncated`) |
+
+Graph enrichment (`/api/scans/{id}/graph`): CDN providers (`served_via_cdn`), WAF
+providers (`protected_by_waf`), confirmed technologies (`uses_technology`, ≤30),
+certificates (`presents_certificate`), ports under IP nodes (`exposes`, service details in
+node data) and related assets linked to the target (edge label = relationship type).
+Edges/nodes exist only when the matching rows exist; the React Flow page colours each
+node type and places ports on an inner ring.
 
 ---
 
@@ -387,6 +398,9 @@ Test layout:
 | `tests/test_email_security.py` | MX parsing/sorting, SPF qualifiers (+/-/~/?) and lookup counting incl. multiple records and limit, DMARC tags/policy/pct/issues, DKIM tags/empty key/non-DKIM records, `analyze_email` on clean (example.com, strong.test), weak (8 findings incl. exposure), missing (5 findings), NXDOMAIN (6 findings), revoked-key and policy-edge cases, multi empty-key collapse, runner counts/summary/rows/evidence/findings, wildcard-empty DKIM summary, IP-target skip |
 | `tests/test_tls_analysis.py` | hostname matching (SAN/CN/wildcard/IP), certificate status (valid/expired/expiring/not-yet/self-signed), x509 text parsing, testssl JSON dedupe/filter/variants, `run_testssl` argv/timeout/no-output/missing tool, full chain runner (5 hosts, 4 certs, expired/mismatch/self-signed/legacy/HSTS/testssl counts, rows, evidence, 10 findings), testssl-missing and testssl-error runs, passive filtering + authorization gate, probe-exception tolerance |
 | `tests/test_intel_p5_api.py` | `/api/intel/tls` + `/api/intel/email` latest-per-key / scan_id / target / limit / 404 semantics, `/api/scans/{id}/results` TLS + email serializers, dashboard `tls_hosts` / `email_domains` / `email_dmarc_missing`, phase/version 5 |
+| `tests/test_port_service.py` | naabu JSON / nmap XML parsers, scope-aware `resolve_host_ips` (public/private/loopback/CIDR allowlist, metadata never allowed, mixed, DNS errors), `run_naabu` + `run_nmap` argv/timeouts/missing/no-XML, runner pipeline (3 hosts, reused IP, 6 open ports, evidence, 3 findings), naabu-missing nmap fallback, nmap-failure naabu-only, blocked-scope observation, authorization gate + passive filtering |
+| `tests/test_related_assets.py` | `registrable_domain` matrix, `in_scope_name`, passive chain (10 rows: nameserver/mail domains, 3 CNAMEs, 5 ASNs; merged sources; counts/summary/evidence/finding), TLS chain with external certificate SAN, empty-evidence run, cap/dedupe |
+| `tests/test_intel_p6_api.py` | `/api/intel/ports` + `/api/intel/related` latest-per-target semantics and filters, results serializers, dashboard `open_ports` / `related_assets`, graph port/related + CDN/WAF/technology/certificate enrichment |
 
 All tests run fully offline: autouse fixtures in `conftest.py` replace RDAP, DNS, subdomain
 sources/resolution and IP intelligence network calls with deterministic fake data
@@ -396,60 +410,59 @@ tests use the captured real functions with fake HTTP/resolver transports or loca
 sockets. Phase 4 adds deterministic per-host web fixtures (`fake_http_site`) plus fakes
 for `probe_host` / page fetch / WhatWeb / httpx CLI / wafw00f / CNAME lookups. Phase 5
 fakes replace `collect_certificate` / `probe_protocols` / `check_hsts` / `run_testssl` and
-the email DNS lookups (`make_fake_cert`, `make_fake_email_table`). Live network
-verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md`,
-`docs/PHASE-3-ACCEPTANCE.md`, `docs/PHASE-4-ACCEPTANCE.md`, `docs/PHASE-5-ACCEPTANCE.md`).
+the email DNS lookups (`make_fake_cert`, `make_fake_email_table`). Phase 6 fakes replace
+`resolve_host_ips` / `run_naabu` / `run_nmap` (related assets uses stored rows only). Live
+network verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md`,
+`docs/PHASE-3-ACCEPTANCE.md`, `docs/PHASE-4-ACCEPTANCE.md`, `docs/PHASE-5-ACCEPTANCE.md`,
+`docs/PHASE-6-ACCEPTANCE.md`) — Phase 6 live port scan was run against allowlisted
+`127.0.0.1` with real naabu + nmap, then the allowlist was restored.
 
 Live checks used during development: `example.com` passive scan, `192.0.2.10`,
 sparse/dense `reconx status`, installer runs.
 
 ---
 
-## Known limitations (Phase 5)
+## Known limitations (Phase 6)
 
-* Registered modules: `scope_check`, `domain_intel`, `dns_intel`, `subdomain_discovery`,
-  `ip_intel`, `http_analysis`, `tech_fingerprint`, `cdn_detection`, `waf_detection`,
-  `tls_analysis`, `email_security`. `port_service` and `related_assets` are still reported
-  `unavailable`.
-* Contact modules (`http_analysis`, `tech_fingerprint`, `waf_detection`, `tls_analysis`)
-  require `mode=active` + `authorized=true`; in passive mode they are filtered out and the
-  scan options report `filtered_modules`. Everything else is passive.
+* Registered modules (13): `scope_check`, `domain_intel`, `dns_intel`,
+  `subdomain_discovery`, `ip_intel`, `http_analysis`, `tech_fingerprint`,
+  `cdn_detection`, `waf_detection`, `tls_analysis`, `email_security`, `port_service`,
+  `related_assets`. None are reported `unavailable`.
+* Contact modules (`http_analysis`, `tech_fingerprint`, `waf_detection`, `tls_analysis`,
+  `port_service`) require `mode=active` + `authorized=true`; passive mode filters them out
+  and reports `filtered_modules`. Everything else is passive.
+* Port scanning: TCP top-100 ports only (e.g. 8001 is not in nmap's top-100 set);
+  max 3 hosts, 2 IPs per host, 3 IPs per scan; every IP must pass the allowlist policy
+  (non-public needs explicit `security.allowed_targets`, metadata endpoints are never
+  allowed) and tools connect only to the vetted IP. Service banners are self-reported;
+  nmap connect scan `-sV --version-light` may miss services that do not answer probes.
+  If naabu is missing/fails, nmap scans `--top-ports 100`; if naabu found ports but nmap
+  is missing/fails, ports are stored without service details. Findings are inventory
+  observations, never vulnerability claims.
+* Related assets: derived only from the same scan's stored evidence (no new lookups), so
+  the sequence matters (profiles run DNS/RDAP/CDN/TLS/ASN modules before it); base-domain
+  reduction is heuristic for uncommon suffixes; a relationship does not imply ownership;
+  cap 150 rows with `truncated`.
+* Graph: evidence-only; confirmed technologies capped at 30 edges; certificate and
+  related-asset nodes keyed by row id / `related:<type>:<asset>`.
 * TLS: raw handshakes to port 443 of the apex + resolved subdomains (max 6 hosts) with
   certificate verification disabled by design; hostname match, expiry and chain contents
   are evaluated from the presented certificate. Legacy protocol support depends on both
-  the server and the local OpenSSL policy. HSTS is read from a single GET of
-  `https://host/` without following redirects. testssl.sh runs only against the apex with
-  `--protocols --headers --server-defaults` (150 s timeout); its issues are shown with
-  the tool's severity as **observations**, deduplicated, LOW–CRITICAL only (WARN/INFO/OK
-  and `--` placeholders skipped). testssl.sh missing → certificate/protocol checks only.
-* Email: domain targets only; 10 common DKIM selectors are probed (not the domain's
-  private selector list), so "none at common selectors" is not proof DKIM is unused.
-  Wildcard null DKIM records (`v=DKIM1; p=`) are grouped into one finding. MX absence is
-  reported as observation (no implicit A-record fallback). DNSSEC is inferred from DS
-  presence. "Potential email spoofing exposure" is a heuristic observation only; mail
-  receivers apply their own policies.
-* HTTP probing sets TLS verification off on purpose; response bodies are capped at 64 KB
-  read / 4 KB snippet. Host caps: HTTP/tech 12 hosts, WAF 3 URLs, CDN 20 hostnames, TLS 6.
-* Missing security headers, HTTP-not-redirecting, version disclosure and missing HSTS are
-  informational observations only — never classified as vulnerabilities.
-* WhatWeb, ProjectDiscovery httpx, wafw00f and testssl.sh are optional: missing tools are
-  recorded and built-in rules / header heuristics / ssl checks still run. PD httpx
-  protocol tokens such as `HTTP/3` are stored as category “Other”.
-* CDN/WAF identification is signature/heuristic: `confirmed` = dedicated CNAME/header or
-  wafw00f signature; `probable` = ownership naming or weaker header hint. No origin-IP
-  claims; CDN and WAF detection are kept separate.
-* Subdomain discovery resolves at most 250 hostnames per scan when the raw set is larger
-  (huge CT logs can return 20k+ names); priority goes to trusted sources (crt.sh / amass /
-  assetfinder) and recognisable service labels, then alphabetic labels, then pure hex or
-  numeric labels. The number skipped is reported (`truncated`, `discovered_total`).
-* `amass` passive enumeration is slow; the module gives it 50 s and records a timeout
-  without failing the scan. DNS resolution has an 8-worker / 70 s global deadline.
-* Wildcard detection uses two random labels (A/AAAA); flagged hostnames resolve only to
-  the wildcard IP set.
-* RDAP for IPs uses the IANA bootstrap service root and `<root>/ip/<ip>`; failures are
-  recorded per IP with NULL fields. Cloud/hosting labels are heuristics.
-* `api.ipinfo_token` is optional; without it region/city are NULL. Secrets stay
-  write-only and masked on read.
+  the server and local OpenSSL policy. HSTS is read from a single GET of `https://host/`
+  without redirects. testssl.sh runs only against the apex (`--protocols --headers
+  --server-defaults`, 150 s timeout); its issues are observations (LOW–CRITICAL, deduped).
+* Email: domain targets only; 10 common DKIM selectors (`default, google, selector1, …`);
+  wildcard null DKIM records (`v=DKIM1; p=`) are grouped into one finding; DNSSEC = DS
+  presence; “Potential email spoofing exposure” is a heuristic observation.
+* HTTP probing disables TLS verification on purpose; bodies capped at 64 KB read / 4 KB
+  snippet. Host caps: HTTP/tech 12, WAF 3 URLs, CDN 20 hostnames, TLS 6, ports 3.
+* WhatWeb, ProjectDiscovery httpx, wafw00f, testssl.sh, naabu and nmap are optional:
+  missing tools are recorded and fallbacks keep the module honest.
+* Subdomain discovery caps resolution at 250 hostnames (priority to trusted source
+  labels; truncated count reported); amass gets 50 s; wildcard detection uses two random
+  labels (A/AAAA).
+* RDAP for IPs uses the IANA bootstrap root + `<root>/ip/<ip>`; cloud/hosting labels are
+  heuristics; `api.ipinfo_token` optional; secrets write-only and masked.
 * No report files yet (`reconx reports` shows an empty state; Phase 7). Scan diff UI is
   Phase 7. `reconx db *` CLI operations target SQLite. The dashboard is unauthenticated
   by design and must stay bound to loopback.
@@ -463,5 +476,5 @@ sparse/dense `reconx status`, installer runs.
 | 3 | Passive subdomain discovery (subfinder/amass/assetfinder/crt.sh), DNS resolution, wildcard detection, IP intelligence (RDAP IP/Team Cymru/ipinfo), Subdomain + IP pages, graph enrichment | ✅ done (v0.3.0) |
 | 4 | HTTP/HTTPS analysis, technology fingerprinting (WhatWeb + httpx), WAF detection (wafw00f + headers), CDN detection (CNAME/headers/ownership), WAF/CDN/Tech pages | ✅ done (v0.4.0) |
 | 5 | TLS/SSL analysis (Python ssl + openssl + testssl.sh), email security (SPF/DMARC/DKIM/MX/DNSSEC analysis), TLS + Email pages | ✅ done (v0.5.0) |
-| 6 | Authorized port/service discovery (naabu/nmap), related assets, evidence-only asset graph | next |
-| 7 | Reports (PDF/HTML/JSON/CSV/XLSX + evidence folder), scan comparison, final acceptance tests |
+| 6 | Authorized port/service discovery (naabu + nmap), related assets (DNS/RDAP/CDN/TLS/ASN derived), Related Assets page, evidence-only graph enrichment | ✅ done (v0.6.0) | next |
+| 7 | Reports (PDF/HTML/JSON/CSV/XLSX + evidence folder), scan comparison, final acceptance tests | next |

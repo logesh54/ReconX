@@ -7,6 +7,8 @@ from . import (  # noqa: F401
     email_security,
     http_analysis,
     ip_intel,
+    port_service,
+    related_assets,
     scope_check,
     subdomain_discovery,
     tech_fingerprint,

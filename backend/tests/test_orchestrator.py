@@ -52,14 +52,15 @@ def test_plan_modules_resolution():
     planned, unavailable, filtered = registry.plan_modules("infrastructure_discovery", "passive")
     assert [s.name for s in planned] == ["scope_check", "subdomain_discovery", "cdn_detection"]
     # unregistered later-phase modules are reported unavailable; contact modules get filtered
-    assert unavailable == ["port_service"]
-    assert filtered == ["http_analysis", "tech_fingerprint", "waf_detection", "tls_analysis"]
+    assert unavailable == []
+    assert filtered == ["http_analysis", "tech_fingerprint", "waf_detection", "tls_analysis",
+                        "port_service"]
 
     planned, unavailable, filtered = registry.plan_modules("infrastructure_discovery", "active")
     assert [s.name for s in planned] == ["scope_check", "subdomain_discovery", "http_analysis",
                                          "tech_fingerprint", "cdn_detection", "waf_detection",
-                                         "tls_analysis"]
-    assert unavailable == ["port_service"] and filtered == []
+                                         "tls_analysis", "port_service"]
+    assert unavailable == [] and filtered == []
 
     # a registered active module is filtered out in passive mode but planned in active mode
     with temp_module("_act", lambda ctx: ModuleResult(), activity="active"):
