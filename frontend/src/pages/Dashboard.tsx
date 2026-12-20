@@ -9,6 +9,8 @@ import {
   Database,
   GitBranch,
   Globe,
+  Lock,
+  Mail,
   PlusCircle,
   Server,
   Shield,
@@ -87,6 +89,10 @@ export default function Dashboard() {
         <StatCard label="WAF Providers" value={s.waf_providers} icon={Shield} />
         <StatCard label="CDN Providers" value={s.cdn_providers} icon={Cloud} />
         <StatCard label="Technologies" value={s.technologies} icon={Cpu} />
+        <StatCard label="TLS Hosts" value={s.tls_hosts} icon={Lock}
+          hint={s.tls_hosts > 0 ? "certificates analysed" : "active TLS scan required"} />
+        <StatCard label="Email Domains" value={s.email_domains} icon={Mail}
+          hint={s.email_domains > 0 ? `${s.email_dmarc_missing} without DMARC` : "passive scan required"} />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-3">

@@ -599,3 +599,157 @@ def offline_phase4(monkeypatch):
     monkeypatch.setattr(_tech_mod, "httpx_cli_scan", _fake_httpx_cli_scan)
     monkeypatch.setattr(_waf_mod, "wafw00f_scan", _fake_wafw00f_scan)
     monkeypatch.setattr(_cdn_mod, "cname_lookup", _fake_cname_lookup)
+
+
+# ===================================================================== Phase 5
+from reconx.modules.builtin import tls_analysis as _tls_mod  # noqa: E402
+from reconx.modules.builtin import email_security as _email_mod  # noqa: E402
+
+REAL_TLS_DECODE_CERT_PEM = _tls_mod.decode_cert_pem
+REAL_TLS_PARSE_X509_TEXT = _tls_mod.parse_x509_text
+REAL_TLS_PARSE_TESTSSL_JSON = _tls_mod.parse_testssl_json
+REAL_TLS_HOSTNAME_MATCHES = _tls_mod.hostname_matches
+REAL_TLS_CERT_STATUS = _tls_mod._cert_status
+REAL_TLS_COLLECT_CERTIFICATE = _tls_mod.collect_certificate
+REAL_TLS_PROBE_PROTOCOLS = _tls_mod.probe_protocols
+REAL_TLS_CHECK_HSTS = _tls_mod.check_hsts
+REAL_TLS_RUN_TESTSSL = _tls_mod.run_testssl
+REAL_EMAIL_DNS_LOOKUP = _email_mod.dns_lookup
+REAL_EMAIL_PARSE_MX = _email_mod.parse_mx
+REAL_EMAIL_PARSE_SPF = _email_mod.parse_spf
+REAL_EMAIL_PARSE_DMARC = _email_mod.parse_dmarc
+REAL_EMAIL_PARSE_DKIM = _email_mod.parse_dkim
+REAL_EMAIL_ANALYZE = _email_mod.analyze_email
+
+_VALID_FROM = "2026-01-01T00:00:00Z"
+_VALID_UNTIL = "2028-06-01T00:00:00Z"
+
+
+def make_fake_cert(host: str, **overrides) -> dict:
+    """Build a default valid TLS certificate dict for `host` with optional overrides."""
+    cert = {
+        "host": host, "port": 443,
+        "subject": f"commonName={host}",
+        "issuer": "commonName=Example TLS CA, organizationName=Example Trust",
+        "san": [host], "valid_from": _VALID_FROM, "valid_until": _VALID_UNTIL,
+        "serial": "1001", "version": 3,
+        "signature_algorithm": "sha256WithRSAEncryption", "public_key_type": "rsaEncryption",
+        "key_bits": 2048,
+        "chain": [
+            {"subject": f"commonName={host}", "issuer": "commonName=Example TLS CA, organizationName=Example Trust",
+             "valid_from": _VALID_FROM, "valid_until": _VALID_UNTIL},
+            {"subject": "commonName=Example TLS CA, organizationName=Example Trust",
+             "issuer": "commonName=Example Trust Root", "valid_from": _VALID_FROM, "valid_until": _VALID_UNTIL},
+        ],
+        "handshake_protocol": "TLSv1.3", "handshake_cipher": "TLS_AES_256_GCM_SHA384",
+    }
+    cert.update(overrides)
+    return cert
+
+
+def _fake_collect_certificate(host: str, port: int = 443) -> dict:
+    if host == "ghost.example.com":
+        raise RuntimeError("ConnectionRefusedError: [Errno 111] Connection refused")
+    if host == "api.example.com":
+        return make_fake_cert(
+            host, subject="commonName=api.example.com", issuer="commonName=api.example.com",
+            valid_from="2019-01-01T00:00:00Z", valid_until="2020-01-01T00:00:00Z",
+            san=["api.example.com"], serial="2002",
+            chain=[{"subject": "commonName=api.example.com", "issuer": "commonName=api.example.com",
+                    "valid_from": "2019-01-01T00:00:00Z", "valid_until": "2020-01-01T00:00:00Z"}],
+        )
+    if host == "dev.example.com":
+        return make_fake_cert(host, san=["other.example.net"], serial="3003")
+    return make_fake_cert(host)
+
+
+def _fake_probe_protocols(host: str, port: int = 443) -> list[dict]:
+    if host == "api.example.com":
+        return [
+            {"version": "TLSv1", "supported": True, "cipher": "ECDHE-RSA-AES256-SHA", "error": None},
+            {"version": "TLSv1.1", "supported": True, "cipher": "ECDHE-RSA-AES128-SHA", "error": None},
+            {"version": "TLSv1.2", "supported": True, "cipher": "ECDHE-RSA-AES256-GCM-SHA384", "error": None},
+            {"version": "TLSv1.3", "supported": True, "cipher": "TLS_AES_256_GCM_SHA384", "error": None},
+        ]
+    return [
+        {"version": "TLSv1", "supported": False, "cipher": None, "error": "SSLError: no protocols available"},
+        {"version": "TLSv1.1", "supported": False, "cipher": None, "error": "SSLError: no protocols available"},
+        {"version": "TLSv1.2", "supported": True, "cipher": "ECDHE-RSA-AES256-GCM-SHA384", "error": None},
+        {"version": "TLSv1.3", "supported": True, "cipher": "TLS_AES_256_GCM_SHA384", "error": None},
+    ]
+
+
+def _fake_check_hsts(host: str, port: int = 443) -> dict:
+    if host in ("example.com", "api.example.com"):
+        return {"hsts": False, "header": None, "status": 200, "error": None}
+    if host == "www.example.com":
+        return {"hsts": True, "header": "max-age=31536000; includeSubDomains", "status": 200, "error": None}
+    if host == "dev.example.com":
+        return {"hsts": True, "header": "max-age=63072000", "status": 200, "error": None}
+    return {"hsts": True, "header": "max-age=31536000", "status": 200, "error": None}
+
+
+def _fake_run_testssl(host: str, port: int = 443, *, timeout_s: float = 150.0) -> dict:
+    if host == "example.com":
+        return {"tool": "testssl.sh", "installed": True, "ok": True,
+                "issues": [
+                    {"id": "TLS1_1", "severity": "medium", "finding": "offered (deprecated)", "cve": None},
+                    {"id": "BEAST", "severity": "low", "finding": "vulnerable", "cve": "CVE-2011-3389"},
+                ],
+                "entries_total": 259,
+                "severity_counts": {"INFO": 165, "OK": 76, "LOW": 10, "WARN": 4, "HIGH": 2, "MEDIUM": 2},
+                "error": None}
+    return {"tool": "testssl.sh", "installed": True, "ok": True, "issues": [],
+            "entries_total": 40, "severity_counts": {}, "error": None}
+
+
+def make_fake_email_table() -> dict:
+    """DNS fixture table keyed by (fqdn, rdtype) -> rcode, records."""
+    def ok(*records: str) -> tuple[str, list[str]]:
+        return "NOERROR", list(records)
+
+    nodata = ("NODATA", [])
+    return {
+        ("example.com", "MX"): ok("10 mail.example.com"),
+        ("example.com", "TXT"): ok("v=spf1 include:_spf.example.com -all"),
+        ("_dmarc.example.com", "TXT"): ok("v=DMARC1; p=reject; pct=100; rua=mailto:dmarc@example.com"),
+        ("default._domainkey.example.com", "TXT"): ok("v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDfakekeymaterial"),
+        ("example.com", "DS"): ok("12345 13 2 ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"),
+
+        ("strong.test", "MX"): ok("10 mx.strong.test"),
+        ("strong.test", "TXT"): ok("v=spf1 mx -all"),
+        ("_dmarc.strong.test", "TXT"): ok("v=DMARC1; p=quarantine; rua=mailto:dmarc@strong.test"),
+        ("default._domainkey.strong.test", "TXT"): ok("v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"),
+        ("strong.test", "DS"): ok("23456 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"),
+
+        ("weak.test", "MX"): nodata,
+        ("weak.test", "TXT"): ok("v=spf1 include:a.test include:b.test +all", "v=spf1 ~all"),
+        ("_dmarc.weak.test", "TXT"): ok("v=DMARC1; p=none; pct=50"),
+        ("weak.test", "DS"): nodata,
+
+        ("missing.test", "MX"): ok("5 mx.missing.test"),
+        ("missing.test", "TXT"): nodata,
+        ("_dmarc.missing.test", "TXT"): nodata,
+        ("missing.test", "DS"): nodata,
+    }
+
+
+def _fake_email_dns_lookup(name: str, rdtype: str, *, timeout: float = 5.0) -> tuple[str, list[str]]:
+    key = (str(name).rstrip(".").lower(), str(rdtype).upper())
+    table = make_fake_email_table()
+    if key in table:
+        return table[key]
+    base = ".".join(key[0].split(".")[-2:])
+    if any(k[0].endswith(base) or k[0] == base for k in table):
+        return ("NODATA", [])
+    return ("NXDOMAIN", [])
+
+
+@pytest.fixture(autouse=True)
+def offline_phase5(monkeypatch):
+    """Replace Phase 5 TLS/email network seams with deterministic fakes for all tests."""
+    monkeypatch.setattr(_tls_mod, "collect_certificate", _fake_collect_certificate)
+    monkeypatch.setattr(_tls_mod, "probe_protocols", _fake_probe_protocols)
+    monkeypatch.setattr(_tls_mod, "check_hsts", _fake_check_hsts)
+    monkeypatch.setattr(_tls_mod, "run_testssl", _fake_run_testssl)
+    monkeypatch.setattr(_email_mod, "dns_lookup", _fake_email_dns_lookup)

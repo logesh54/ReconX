@@ -4,10 +4,12 @@ from . import (  # noqa: F401
     cdn_detection,
     dns_intel,
     domain_intel,
+    email_security,
     http_analysis,
     ip_intel,
     scope_check,
     subdomain_discovery,
     tech_fingerprint,
+    tls_analysis,
     waf_detection,
 )

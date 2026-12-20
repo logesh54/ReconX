@@ -425,7 +425,7 @@ export default function DnsIntelPage() {
 
               <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-500">
                 <Mail className="h-3.5 w-3.5" />
-                Email findings here are informational observations from DNS only; full email-security analysis arrives in Phase 5.
+                Email findings here are informational observations from DNS only; SPF/DMARC/DKIM policy analysis lives on the Email Security page.
               </p>
             </>
           ) : null}

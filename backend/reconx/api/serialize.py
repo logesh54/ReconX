@@ -241,6 +241,45 @@ def asn_to_dict(r) -> dict:
     }
 
 
+def tls_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "hostname": r.hostname,
+        "port": r.port,
+        "subject": r.subject,
+        "issuer": r.issuer,
+        "san": list(r.san_json or []),
+        "valid_from": r.valid_from,
+        "valid_until": r.valid_until,
+        "signature_algorithm": r.signature_algorithm,
+        "public_key_type": r.public_key_type,
+        "key_bits": r.key_bits,
+        "chain": list(r.chain_json or []),
+        "protocols": list(r.protocols_json or []),
+        "ciphers": list(r.ciphers_json or []),
+        "hsts": r.hsts,
+        "source": r.source,
+        "evidence": r.raw_json or {},
+        "collected_at": iso(r.collected_at),
+    }
+
+
+def email_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "domain": r.domain,
+        "mx": list(r.mx_json or []),
+        "spf": r.spf_json,
+        "dmarc": r.dmarc_json,
+        "dkim": list(r.dkim_json or []),
+        "dnssec": r.dnssec,
+        "observations": r.observations_json or {},
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def row_to_dict(obj, *, drop: tuple[str, ...] = ("raw_json",)) -> dict:
     """Generic ORM row serializer for result tables."""
     out: dict = {}

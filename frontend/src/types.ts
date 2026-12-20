@@ -125,6 +125,9 @@ export interface DashboardStats {
   waf_providers: number;
   cdn_providers: number;
   technologies: number;
+  tls_hosts: number;
+  email_domains: number;
+  email_dmarc_missing: number;
   findings: number;
   dns_records: number;
 }
@@ -371,6 +374,112 @@ export interface TechnologyRow {
   collected_at: string | null;
 }
 
+
+export interface TlsProtocol {
+  version: string;
+  supported: boolean;
+  cipher: string | null;
+}
+
+export interface TlsCertStatus {
+  expired?: boolean;
+  not_yet_valid?: boolean;
+  expiring_soon?: boolean;
+  days_left?: number | null;
+  self_signed?: boolean;
+}
+
+export interface TlsEvidence {
+  serial?: string | null;
+  cert_version?: number | null;
+  handshake_protocol?: string | null;
+  handshake_cipher?: string | null;
+  hsts_header?: string | null;
+  hsts_status?: number | null;
+  protocol_details?: (TlsProtocol & { error?: string | null })[];
+  status?: TlsCertStatus;
+}
+
+export interface TlsRow {
+  id: number;
+  scan_id: number;
+  hostname: string;
+  port: number;
+  subject: string | null;
+  issuer: string | null;
+  san: string[];
+  valid_from: string | null;
+  valid_until: string | null;
+  signature_algorithm: string | null;
+  public_key_type: string | null;
+  key_bits: number | null;
+  chain: { subject?: string; issuer?: string; valid_from?: string | null; valid_until?: string | null }[];
+  protocols: TlsProtocol[];
+  ciphers: string[];
+  hsts: boolean | null;
+  source: string | null;
+  evidence: TlsEvidence;
+  collected_at: string | null;
+}
+
+export interface MxRecord {
+  preference: number;
+  exchange: string;
+}
+
+export interface EmailFinding {
+  title: string;
+  severity: string;
+  classification: string;
+}
+
+export interface SpfAnalysis {
+  record: string;
+  records: number;
+  mechanisms: string[];
+  all_qualifier: string | null;
+  all: string;
+  lookups: number;
+  lookup_limit_exceeded: boolean;
+  issues: { code: string; detail: string }[];
+}
+
+export interface DmarcAnalysis {
+  record: string;
+  records: number;
+  tags: Record<string, string>;
+  policy: string | null;
+  subdomain_policy: string | null;
+  pct: number | null;
+  rua: string | null;
+  ruf: string | null;
+  adkim: string | null;
+  aspf: string | null;
+  issues: { code: string; detail: string }[];
+}
+
+export interface DkimRecord {
+  selector: string;
+  record: string;
+  key_present: boolean;
+  key_type: string | null;
+  hash: string | null;
+  flags: string | null;
+}
+
+export interface EmailRow {
+  id: number;
+  scan_id: number;
+  domain: string;
+  mx: MxRecord[];
+  spf: SpfAnalysis | null;
+  dmarc: DmarcAnalysis | null;
+  dkim: DkimRecord[];
+  dnssec: boolean | null;
+  observations: { issues?: { code: string; detail: string }[]; findings?: EmailFinding[] };
+  collected_at: string | null;
+}
+
 export interface ScanResults {
   scan: Scan;
   domain: ScanDomainResult | null;
@@ -382,8 +491,8 @@ export interface ScanResults {
   waf_detections: WafRow[];
   cdn_detections: CdnRow[];
   technologies: TechnologyRow[];
-  tls_certificates: Record<string, unknown>[];
-  email_security: Record<string, unknown>[];
+  tls_certificates: TlsRow[];
+  email_security: EmailRow[];
   related_assets: Record<string, unknown>[];
   open_ports: Record<string, unknown>[];
   findings: FindingRow[];
@@ -528,6 +637,17 @@ export interface SubdomainSnapshot extends SubdomainRow {
 }
 
 export interface IpSnapshot extends IpRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+/* ---- Phase 5 snapshots ---- */
+export interface TlsSnapshot extends TlsRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface EmailSnapshot extends EmailRow {
   target: string | null;
   scan_created_at: string | null;
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Ban, FileJson, RefreshCw, TerminalSquare } from "lucide-react";
 import { api } from "../api";
-import type { Scan, ScanLog, ScanResults } from "../types";
+import type { EmailRow, Scan, ScanLog, ScanResults, TlsRow } from "../types";
 import {
   EmptyState,
   ErrorBox,
@@ -781,13 +781,192 @@ export default function ScanDetail() {
         </div>
       )}
 
+      {/* TLS certificates */}
+      {results && results.tls_certificates.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">TLS/SSL analysis</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.tls_certificates.length} certificate{results.tls_certificates.length === 1 ? "" : "s"} · direct handshake (port 443)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Hostname</th>
+                  <th>Subject / Issuer</th>
+                  <th>Valid until</th>
+                  <th>Protocols</th>
+                  <th>SAN</th>
+                  <th>Key</th>
+                  <th>HSTS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.tls_certificates.map((t: TlsRow) => {
+                  const st = t.evidence?.status ?? {};
+                  const supported = t.protocols.filter((p) => p.supported);
+                  return (
+                    <tr key={t.id}>
+                      <td className="align-top">
+                        <div className="break-all font-mono text-[12px] text-slate-100">{t.hostname}:{t.port}</div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {st.expired && <span className="chip border-red-500/40 bg-red-500/10 text-[10px] text-red-300">expired</span>}
+                          {!st.expired && st.expiring_soon && <span className="chip border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-300">expiring soon</span>}
+                          {st.self_signed && <span className="chip border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-300">self-signed</span>}
+                        </div>
+                      </td>
+                      <td className="align-top">
+                        <div className="max-w-[230px] break-words text-[11px] text-slate-300">{t.subject ?? "—"}</div>
+                        <div className="max-w-[230px] break-words text-[11px] text-slate-500">{t.issuer ?? "—"}</div>
+                      </td>
+                      <td className="align-top whitespace-nowrap font-mono text-[11px] text-slate-300">{t.valid_until ?? "—"}</td>
+                      <td className="align-top">
+                        <div className="flex max-w-[170px] flex-wrap gap-1">
+                          {supported.length > 0 ? supported.map((pr) => (
+                            <span
+                              key={pr.version}
+                              className={`chip border text-[10px] ${
+                                pr.version === "TLSv1" || pr.version === "TLSv1.1"
+                                  ? "border-red-500/40 bg-red-500/10 text-red-300"
+                                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                              }`}
+                            >
+                              {pr.version}
+                            </span>
+                          )) : <span className="text-[11px] text-slate-500">—</span>}
+                        </div>
+                      </td>
+                      <td className="align-top max-w-[210px] break-all text-[11px] text-slate-400">
+                        {(t.san ?? []).join(", ") || "—"}
+                      </td>
+                      <td className="align-top whitespace-nowrap text-[11px] text-slate-300">
+                        {t.public_key_type ? `${t.public_key_type.replace("Encryption", "")}${t.key_bits ? ` ${t.key_bits}` : ""}` : "—"}
+                        <div className="text-[10px] text-slate-500">{t.signature_algorithm ?? ""}</div>
+                      </td>
+                      <td className="align-top">
+                        <span
+                          className={`chip border text-[11px] ${
+                            t.hsts === true
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                              : t.hsts === false
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                                : "border-slate-500/40 bg-slate-500/10 text-slate-400"
+                          }`}
+                        >
+                          {t.hsts === true ? "set" : t.hsts === false ? "missing" : "n/a"}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Email security */}
+      {results && results.email_security.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Email security</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.email_security.length} domain{results.email_security.length === 1 ? "" : "s"} · passive DNS (SPF / DMARC / DKIM / MX / DNSSEC)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Domain</th>
+                  <th>MX</th>
+                  <th>SPF</th>
+                  <th>DMARC</th>
+                  <th>DKIM</th>
+                  <th>DNSSEC</th>
+                  <th>Observations</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.email_security.map((e: EmailRow) => {
+                  const findings = e.observations?.findings ?? [];
+                  return (
+                    <tr key={e.id}>
+                      <td className="align-top break-all font-mono text-[12px] text-slate-100">{e.domain}</td>
+                      <td className="align-top text-[11px] text-slate-300">
+                        {e.mx.length > 0 ? e.mx.map((m) => `${m.preference} ${m.exchange}`).join(", ") : "none"}
+                      </td>
+                      <td className="align-top">
+                        {e.spf ? (
+                          <>
+                            <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-200">all: {e.spf.all}</span>
+                            <div className="mt-1 text-[10px] text-slate-500">
+                              {e.spf.lookups} lookup{e.spf.lookups === 1 ? "" : "s"}
+                              {e.spf.records > 1 ? ` · ${e.spf.records} records` : ""}
+                            </div>
+                          </>
+                        ) : <span className="chip border-red-500/40 bg-red-500/10 text-[11px] text-red-300">missing</span>}
+                      </td>
+                      <td className="align-top">
+                        {e.dmarc ? (
+                          <>
+                            <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-200">
+                              {e.dmarc.policy ? `p=${e.dmarc.policy}` : "no p="}
+                              {e.dmarc.pct !== null && e.dmarc.pct < 100 ? ` · pct ${e.dmarc.pct}%` : ""}
+                            </span>
+                            {e.dmarc.rua && <div className="mt-1 max-w-[200px] break-all text-[10px] text-slate-500">rua {e.dmarc.rua}</div>}
+                          </>
+                        ) : <span className="chip border-red-500/40 bg-red-500/10 text-[11px] text-red-300">missing</span>}
+                      </td>
+                      <td className="align-top text-[11px] text-slate-300">
+                        {e.dkim.length > 0 ? (
+                          <div className="flex max-w-[210px] flex-wrap gap-1">
+                            {e.dkim.slice(0, 3).map((d) => (
+                              <span key={d.selector} className="whitespace-nowrap rounded border border-line bg-navy-900/60 px-1 py-0.5 text-[10px]">
+                                {d.selector}{d.key_present ? "" : " (no key)"}
+                              </span>
+                            ))}
+                            {e.dkim.length > 3 && <span className="whitespace-nowrap text-[10px] text-slate-500">+{e.dkim.length - 3} more</span>}
+                          </div>
+                        ) : "none at common selectors"}
+                      </td>
+                      <td className="align-top">
+                        <span className={`chip border text-[11px] ${e.dnssec ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-slate-500/40 bg-slate-500/10 text-slate-400"}`}>
+                          {e.dnssec ? "enabled" : "not enabled"}
+                        </span>
+                      </td>
+                      <td className="align-top">
+                        {findings.length === 0 ? (
+                          <span className="text-[11px] text-emerald-300">no findings</span>
+                        ) : (
+                          <ul className="max-w-[300px] space-y-0.5 text-[11px] text-slate-300">
+                            {findings.map((f, idx) => (
+                              <li key={idx} className="break-words">
+                                <span className="uppercase text-slate-500">[{f.severity}]</span> {f.title}
+                                <span className="text-slate-500"> ({f.classification})</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* other result sets summary */}
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-semibold text-slate-200">Result sets</h2>
         {assetCounts.length === 0 ? (
           <p className="mt-2 text-[12px] text-slate-500">
-            No additional reconnaissance asset tables have rows for this scan. TLS, email-security,
-            related-asset and port outputs appear here once their modules run.
+            No additional reconnaissance asset tables have rows for this scan. Related-asset and port
+            outputs will appear here once their Phase 6 modules are implemented.
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">

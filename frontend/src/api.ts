@@ -5,6 +5,7 @@ import type {
   DnsDetail,
   DnsSummaryItem,
   DomainSnapshot,
+  EmailSnapshot,
   Health,
   IpSnapshot,
   Meta,
@@ -18,6 +19,7 @@ import type {
   SettingItem,
   SubdomainSnapshot,
   TechnologySnapshot,
+  TlsSnapshot,
   WafSnapshot,
 } from "./types";
 
@@ -94,4 +96,6 @@ export const api = {
   intelWaf: () => request<{ items: WafSnapshot[] }>("GET", "/api/intel/waf"),
   intelCdn: () => request<{ items: CdnSnapshot[] }>("GET", "/api/intel/cdn"),
   intelTechnology: () => request<{ items: TechnologySnapshot[] }>("GET", "/api/intel/technology"),
+  intelTls: () => request<{ items: TlsSnapshot[] }>("GET", "/api/intel/tls"),
+  intelEmail: () => request<{ items: EmailSnapshot[] }>("GET", "/api/intel/email"),
 };

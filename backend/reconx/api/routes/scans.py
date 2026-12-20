@@ -41,12 +41,14 @@ from ..serialize import (
     cdn_to_dict,
     dns_record_to_dict,
     domain_to_dict,
+    email_to_dict,
     ip_to_dict,
     log_to_dict,
     row_to_dict,
     scan_to_dict,
     subdomain_to_dict,
     technology_to_dict,
+    tls_to_dict,
     waf_to_dict,
 )
 
@@ -285,8 +287,18 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
                 select(Technology).where(Technology.scan_id == scan_id).order_by(Technology.name)
             ).all()
         ],
-        "tls_certificates": rows(TlsCertificate),
-        "email_security": rows(EmailSecurity),
+        "tls_certificates": [
+            tls_to_dict(x)
+            for x in db.scalars(
+                select(TlsCertificate).where(TlsCertificate.scan_id == scan_id).order_by(TlsCertificate.hostname)
+            ).all()
+        ],
+        "email_security": [
+            email_to_dict(x)
+            for x in db.scalars(
+                select(EmailSecurity).where(EmailSecurity.scan_id == scan_id).order_by(EmailSecurity.domain)
+            ).all()
+        ],
         "related_assets": rows(RelatedAsset),
         "open_ports": rows(OpenPort),
         "findings": findings,

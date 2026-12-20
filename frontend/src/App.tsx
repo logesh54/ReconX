@@ -16,6 +16,8 @@ import IpIntelPage from "./pages/IpIntelPage";
 import WafIntelPage from "./pages/WafIntelPage";
 import CdnIntelPage from "./pages/CdnIntelPage";
 import TechnologyIntelPage from "./pages/TechnologyIntelPage";
+import TlsIntelPage from "./pages/TlsIntelPage";
+import EmailIntelPage from "./pages/EmailIntelPage";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -33,14 +35,8 @@ export default function App() {
         <Route path="intel/waf" element={<WafIntelPage />} />
         <Route path="intel/cdn" element={<CdnIntelPage />} />
         <Route path="intel/technology" element={<TechnologyIntelPage />} />
-        <Route
-          path="intel/tls"
-          element={<IntelPage title="TLS/SSL Analysis" description="Certificate metadata, chain, protocols and cipher configuration." phase={5} />}
-        />
-        <Route
-          path="intel/email"
-          element={<IntelPage title="Email Security" description="SPF, DMARC, DKIM, MX and DNSSEC indicators for the target domain." phase={5} />}
-        />
+        <Route path="intel/tls" element={<TlsIntelPage />} />
+        <Route path="intel/email" element={<EmailIntelPage />} />
         <Route
           path="intel/related"
           element={<IntelPage title="Related Assets" description="Certificate-transparency and registration-linked assets with evidence." phase={6} />}

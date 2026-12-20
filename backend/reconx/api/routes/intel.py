@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...db.models import (CdnDetection, DnsRecord, Domain, Evidence, IpAddress, Scan, Subdomain,
-                         Technology, WafDetection)
+from ...db.models import (CdnDetection, DnsRecord, Domain, EmailSecurity, Evidence, IpAddress, Scan,
+                         Subdomain, Technology, TlsCertificate, WafDetection)
 from ..deps import get_db
-from ..serialize import cdn_to_dict, ip_to_dict, iso, subdomain_to_dict, technology_to_dict, waf_to_dict
+from ..serialize import (cdn_to_dict, email_to_dict, ip_to_dict, iso, subdomain_to_dict,
+                         technology_to_dict, tls_to_dict, waf_to_dict)
 
 router = APIRouter(tags=["intel"])
 
@@ -345,6 +346,86 @@ def intel_technology(limit: int = Query(1000, ge=1, le=5000), target: str | None
                 continue
             seen.add(key)
             items.append(_tech_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _tls_item(r: TlsCertificate, scan: Scan | None) -> dict:
+    item = tls_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/tls")
+def intel_tls(limit: int = Query(200, ge=1, le=1000), target: str | None = Query(None, max_length=253),
+              scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest TLS certificate per hostname (or all rows of one scan)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(TlsCertificate).where(TlsCertificate.scan_id == scan_id)
+                          .order_by(TlsCertificate.hostname)).all()
+        return {"items": [_tls_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    scan_ids = list(db.scalars(select(TlsCertificate.scan_id).distinct().order_by(TlsCertificate.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(TlsCertificate).where(TlsCertificate.scan_id == sid)
+                          .order_by(TlsCertificate.hostname)).all()
+        for r in rows:
+            if r.hostname in seen:
+                continue
+            seen.add(r.hostname)
+            items.append(_tls_item(r, scan))
+            if len(items) >= limit:
+                return {"items": items}
+    return {"items": items}
+
+
+def _email_item(r: EmailSecurity, scan: Scan | None) -> dict:
+    item = email_to_dict(r)
+    item["target"] = scan.target_value if scan else None
+    item["scan_created_at"] = iso(scan.created_at) if scan else None
+    return item
+
+
+@router.get("/intel/email")
+def intel_email(limit: int = Query(200, ge=1, le=1000), target: str | None = Query(None, max_length=253),
+                scan_id: int | None = Query(None, ge=1), db: Session = Depends(get_db)) -> dict:
+    """Latest email security analysis per domain (or all rows of one scan)."""
+    if scan_id is not None:
+        scan = db.get(Scan, scan_id)
+        if scan is None:
+            _not_found(f"Scan {scan_id} not found.")
+        rows = db.scalars(select(EmailSecurity).where(EmailSecurity.scan_id == scan_id)
+                          .order_by(EmailSecurity.domain)).all()
+        return {"items": [_email_item(r, scan) for r in rows[:limit]],
+                "scan_id": scan_id, "target": scan.target_value}
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    scan_ids = list(db.scalars(select(EmailSecurity.scan_id).distinct().order_by(EmailSecurity.scan_id.desc())).all())
+    want = target.strip().lower() if target else None
+    for sid in scan_ids:
+        scan = db.get(Scan, sid)
+        if scan is None or (want and scan.target_value != want):
+            continue
+        rows = db.scalars(select(EmailSecurity).where(EmailSecurity.scan_id == sid)
+                          .order_by(EmailSecurity.domain)).all()
+        for r in rows:
+            if r.domain in seen:
+                continue
+            seen.add(r.domain)
+            items.append(_email_item(r, scan))
             if len(items) >= limit:
                 return {"items": items}
     return {"items": items}

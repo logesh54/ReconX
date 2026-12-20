@@ -13,12 +13,14 @@ from ...db.models import (
     CdnDetection,
     DnsRecord,
     Domain,
+    EmailSecurity,
     Finding,
     IpAddress,
     Scan,
     ScanModule,
     Subdomain,
     Technology,
+    TlsCertificate,
     WafDetection,
 )
 from ..deps import get_db
@@ -125,6 +127,11 @@ def dashboard(db: Session = Depends(get_db)) -> dict:
                 CdnDetection.detected.is_(True), CdnDetection.provider.is_not(None),
             ),
             "technologies": _count_distinct(db, Technology.name),
+            "tls_hosts": _count_distinct(db, TlsCertificate.hostname),
+            "email_domains": _count_distinct(db, EmailSecurity.domain),
+            "email_dmarc_missing": sum(
+                1 for r in db.scalars(select(EmailSecurity)).all() if not r.dmarc_json
+            ),
             "findings": int(db.scalar(select(func.count(Finding.id))) or 0),
             "dns_records": int(db.scalar(select(func.count(DnsRecord.id))) or 0),
         },

@@ -116,7 +116,8 @@ export default function About() {
             <li>Phase 2 ships passive domain intelligence (RDAP) and DNS intelligence (records, DMARC/DKIM/SPF signals, provider inference, raw responses as evidence).</li>
             <li>Phase 3 adds passive subdomain discovery (crt.sh + subfinder/amass/assetfinder, dedupe, DNS resolution, wildcard detection) and IP intelligence (RDAP network registration, Team Cymru ASN/prefix, reverse DNS, optional IPinfo enrichment, heuristic cloud/hosting indicators).</li>
             <li>Phase 4 adds authorized HTTP/HTTPS analysis (status, HTTPS availability, redirects, security-header/cookie observations), technology fingerprinting (WhatWeb + httpx + built-in header/body rules), WAF detection (wafw00f + provider header heuristics) and CDN detection (CNAME patterns, response headers, ASN/ownership naming — no origin-IP claims).</li>
-            <li>Phases 5–6 add TLS/email security, authorized port scanning, related assets and the evidence-only asset graph.</li>
+            <li>Phase 5 adds authorized TLS/SSL analysis (certificate subject/issuer/SAN/validity/chain, protocol support, HSTS, testssl.sh observation findings) and passive email security analysis (SPF, DMARC, DKIM selectors, MX, DNSSEC, spoofing-exposure observation).</li>
+            <li>Phase 6 adds authorized port scanning, related assets and the evidence-only asset graph.</li>
             <li>Report generation (PDF/HTML/JSON/CSV/XLSX) and scan comparison arrive in Phase 7.</li>
             <li>Dashboard is local-only and unauthenticated by design — it binds to 127.0.0.1 and validates the Host header.</li>
             <li>Optional external tools never crash the app; missing tools are reported here and modules that need them fail gracefully.</li>
