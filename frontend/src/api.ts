@@ -1,6 +1,7 @@
 import type {
   AuditItem,
   CdnSnapshot,
+  CompareResult,
   Dashboard,
   DnsDetail,
   DnsSummaryItem,
@@ -12,6 +13,7 @@ import type {
   NewScanPayload,
   OpenPortSnapshot,
   RelatedAssetSnapshot,
+  ReportGenerateResult,
   ReportGroup,
   Scan,
   ScanGraph,
@@ -89,6 +91,11 @@ export const api = {
   audit: (limit = 20) => request<{ items: AuditItem[] }>("GET", `/api/audit?limit=${limit}`),
 
   reports: () => request<{ items: ReportGroup[]; reports_dir: string }>("GET", "/api/reports"),
+  generateReport: (scanId: number, formats?: string[] | null) =>
+    request<ReportGenerateResult>("POST", `/api/scans/${scanId}/reports`,
+      formats && formats.length > 0 ? { formats } : {}),
+  compareScans: (baseId: number, otherId: number) =>
+    request<CompareResult>("GET", `/api/scans/${baseId}/compare/${otherId}`),
 
   intelDomain: () => request<{ items: DomainSnapshot[] }>("GET", "/api/intel/domain"),
   intelDns: () => request<{ items: DnsSummaryItem[] }>("GET", "/api/intel/dns"),

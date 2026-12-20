@@ -824,3 +824,20 @@ def offline_phase6(monkeypatch):
     monkeypatch.setattr(_port_mod, "resolve_host_ips", _fake_port_resolve)
     monkeypatch.setattr(_port_mod, "run_naabu", _fake_run_naabu)
     monkeypatch.setattr(_port_mod, "run_nmap", _fake_run_nmap)
+
+
+# ===================================================================== Phase 7
+from reconx.core import reporting as _reporting_mod  # noqa: E402
+
+REAL_REPORT_RENDER_PDF = _reporting_mod.render_pdf
+REAL_REPORT_RENDER_HTML = _reporting_mod.render_html
+
+
+def _fake_render_pdf(html: str) -> bytes:
+    return b"%PDF-1.4\n% fake PDF produced by the offline test suite\n"
+
+
+@pytest.fixture(autouse=True)
+def offline_phase7(monkeypatch):
+    """PDF rendering is replaced by deterministic bytes; one unit test calls REAL_REPORT_RENDER_PDF."""
+    monkeypatch.setattr(_reporting_mod, "render_pdf", _fake_render_pdf)

@@ -18,6 +18,7 @@ import TechnologyIntelPage from "./pages/TechnologyIntelPage";
 import TlsIntelPage from "./pages/TlsIntelPage";
 import EmailIntelPage from "./pages/EmailIntelPage";
 import RelatedAssetsIntelPage from "./pages/RelatedAssetsIntelPage";
+import ComparePage from "./pages/ComparePage";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="intel/email" element={<EmailIntelPage />} />
         <Route path="intel/related" element={<RelatedAssetsIntelPage />} />
         <Route path="graph" element={<GraphPage />} />
+        <Route path="compare" element={<ComparePage />} />
         <Route path="reports" element={<Reports />} />
         <Route path="settings" element={<Settings />} />
         <Route path="about" element={<About />} />

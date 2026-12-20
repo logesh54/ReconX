@@ -1,40 +1,187 @@
-import { useEffect, useState } from "react";
-import { Download, FileText, FolderOpen } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, FileText, FolderOpen, PlusCircle, RefreshCw } from "lucide-react";
 import { api } from "../api";
-import type { ReportGroup } from "../types";
+import type { ReportGenerateResult, ReportGroup, Scan } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, fmtBytes, fmtTime } from "../components/ui";
+
+const FORMATS: { key: string; label: string }[] = [
+  { key: "html", label: "HTML" },
+  { key: "pdf", label: "PDF" },
+  { key: "json", label: "JSON" },
+  { key: "csv", label: "CSV" },
+  { key: "xlsx", label: "XLSX" },
+];
 
 export default function Reports() {
   const [items, setItems] = useState<ReportGroup[]>([]);
   const [dir, setDir] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [scans, setScans] = useState<Scan[]>([]);
+  const [scanId, setScanId] = useState<string>("");
+  const [selected, setSelected] = useState<string[]>(FORMATS.map((f) => f.key));
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [result, setResult] = useState<ReportGenerateResult | null>(null);
+
+  const loadReports = useCallback(async () => {
+    const res = await api.reports();
+    setItems(res.items);
+    setDir(res.reports_dir);
+  }, []);
 
   useEffect(() => {
-    api
-      .reports()
-      .then((res) => {
-        setItems(res.items);
-        setDir(res.reports_dir);
+    Promise.all([api.reports(), api.scans(50)])
+      .then(([rep, scanList]) => {
+        setItems(rep.items);
+        setDir(rep.reports_dir);
+        const done = scanList.items.filter((s) => s.status === "completed");
+        setScans(done);
+        if (done.length > 0) setScanId(String(done[0].id));
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
   }, []);
 
+  const chosenScan = useMemo(() => scans.find((s) => String(s.id) === scanId) ?? null, [scans, scanId]);
+
+  const toggleFormat = (key: string) => {
+    setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const generate = async () => {
+    if (!scanId || selected.length === 0) return;
+    setGenerating(true);
+    setGenError(null);
+    setResult(null);
+    try {
+      const res = await api.generateReport(Number(scanId), selected);
+      setResult(res);
+      await loadReports();
+    } catch (e) {
+      setGenError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
         title="Reports"
-        subtitle="Per-scan report bundles: PDF, HTML, JSON, CSV and XLSX with an evidence folder."
-      />
+        subtitle="Per-scan report bundles: PDF, HTML, JSON, CSV and XLSX with an evidence folder and SHA-256 manifest."
+      >
+        <button type="button" className="btn" onClick={() => void loadReports()}>
+          <RefreshCw className="h-4 w-4" /> Refresh
+        </button>
+      </PageHeader>
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      <div className="card mb-4 p-5">
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="min-w-[260px] flex-1">
+            <label className="mb-1 block text-[11px] uppercase tracking-wide text-slate-500">Completed scan</label>
+            <select className="input" value={scanId} onChange={(e) => setScanId(e.target.value)} disabled={scans.length === 0}>
+              {scans.length === 0 && <option value="">No completed scans yet</option>}
+              {scans.map((s) => (
+                <option key={s.id} value={s.id}>
+                  #{s.id} · {s.target} · {s.profile} · {s.mode}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] uppercase tracking-wide text-slate-500">Formats</div>
+            <div className="flex flex-wrap gap-1.5">
+              {FORMATS.map((f) => (
+                <label
+                  key={f.key}
+                  className={`chip cursor-pointer border ${
+                    selected.includes(f.key)
+                      ? "border-blue-500/50 bg-blue-500/15 text-blue-200"
+                      : "border-line bg-navy-900/60 text-slate-400"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="mr-1 accent-blue-500"
+                    checked={selected.includes(f.key)}
+                    onChange={() => toggleFormat(f.key)}
+                  />
+                  {f.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void generate()}
+            disabled={generating || !scanId || selected.length === 0}
+          >
+            {generating ? <Spinner /> : <FileText className="h-4 w-4" />}
+            {generating ? "Generating…" : "Generate report"}
+          </button>
+        </div>
+        {chosenScan && (
+          <p className="mt-2 text-[11px] text-slate-500">
+            Report for scan #{chosenScan.id} ({chosenScan.target}) will be written to{" "}
+            <span className="font-mono text-slate-400">
+              {dir ? `${dir}/${chosenScan.target}/scan-${String(chosenScan.id).padStart(3, "0")}` : `reports/${chosenScan.target}/scan-${String(chosenScan.id).padStart(3, "0")}`}
+            </span>
+            . Regenerating replaces the files for that scan.
+          </p>
+        )}
+        {genError && <div className="mt-3"><ErrorBox message={genError} /></div>}
+        {result && (
+          <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+            <div className="flex flex-wrap items-center gap-2 text-[12px] text-emerald-200">
+              <span className="font-semibold">Report generated</span>
+              <span className="font-mono text-emerald-300/90">{result.directory}</span>
+              <span className="text-slate-400">· {result.files.length} file{result.files.length === 1 ? "" : "s"}</span>
+              <span className={`chip border ${result.pdf_generated ? "border-emerald-500/40 text-emerald-300" : "border-amber-500/40 text-amber-300"}`}>
+                {result.pdf_generated ? "PDF ok" : "PDF not generated"}
+              </span>
+            </div>
+            {result.warnings.length > 0 && (
+              <ul className="mt-2 list-disc pl-5 text-[11px] text-amber-300">
+                {result.warnings.map((w, i) => <li key={i}>{w}</li>)}
+              </ul>
+            )}
+            <div className="mt-3 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+              {result.files.map((f) => (
+                <a
+                  key={f.rel_path}
+                  className="flex items-center justify-between gap-2 rounded border border-line bg-navy-900/60 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-blue-500/40"
+                  href={`/api/reports/file?path=${encodeURIComponent(f.rel_path)}`}
+                  download={f.name}
+                >
+                  <span className="truncate font-mono">{f.rel_path.replace(`${result.directory}/`, "")}</span>
+                  <span className="flex shrink-0 items-center gap-2 text-slate-500">
+                    {fmtBytes(f.size_bytes)} <Download className="h-3.5 w-3.5" />
+                  </span>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
       {loading ? (
         <Spinner />
       ) : items.length === 0 ? (
         <div className="space-y-4">
           <EmptyState icon={FileText} title="No reports generated yet">
-            Report generation is scheduled for Phase 7. Each report directory will contain
-            report.pdf, report.html, results.json, CSV/XLSX exports and an evidence/ folder.
+            Choose a completed scan above and press Generate report. Each bundle contains report.html, report.pdf,
+            results.json, report.xlsx, per-category CSV files, an evidence/ folder (evidence.jsonl + index.csv) and a
+            SHA-256 manifest.json.
+            {scans.length === 0 && (
+              <div className="mt-4">
+                <a className="btn btn-primary" href="/scan/new">
+                  <PlusCircle className="h-4 w-4" /> New Reconnaissance
+                </a>
+              </div>
+            )}
           </EmptyState>
           {dir && (
             <div className="card flex items-center gap-2 px-4 py-3 text-[12px] text-slate-400">
@@ -45,6 +192,13 @@ export default function Reports() {
         </div>
       ) : (
         <div className="space-y-4">
+          {dir && (
+            <div className="card flex items-center gap-2 px-4 py-3 text-[12px] text-slate-400">
+              <FolderOpen className="h-4 w-4 text-slate-500" /> Report storage:{" "}
+              <span className="font-mono text-slate-300">{dir}</span>
+              <span className="ml-auto text-slate-500">{items.length} bundle{items.length === 1 ? "" : "s"}</span>
+            </div>
+          )}
           {items.map((g) => (
             <div key={`${g.target}-${g.scan}`} className="card">
               <div className="flex items-center justify-between border-b border-line px-5 py-3">

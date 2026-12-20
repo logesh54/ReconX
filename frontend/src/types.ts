@@ -563,6 +563,75 @@ export interface ReportGroup {
   files: ReportFile[];
 }
 
+export interface ReportGeneratedFile {
+  format: string;
+  name: string;
+  rel_path: string;
+  size_bytes: number;
+  sha256: string;
+}
+
+export interface ReportGenerateResult {
+  scan_id: number;
+  target: string;
+  generated_at: string;
+  directory: string;
+  formats: string[];
+  pdf_generated: boolean;
+  warnings: string[];
+  files: ReportGeneratedFile[];
+  download_base: string;
+}
+
+export interface CompareChange {
+  before: unknown;
+  after: unknown;
+}
+
+export interface CompareChangedItem {
+  key: string;
+  changes: Record<string, CompareChange>;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}
+
+export interface CompareCategory {
+  added: Record<string, unknown>[];
+  removed: Record<string, unknown>[];
+  changed: CompareChangedItem[];
+  counts: { added: number; removed: number; changed: number };
+}
+
+export interface CompareScanHead {
+  id: number;
+  target: string;
+  profile: string;
+  mode: string;
+  created_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+}
+
+export interface CompareExpiredCert {
+  hostname: string;
+  valid_until: string;
+  newly_expired: boolean;
+}
+
+export interface CompareResult {
+  base: CompareScanHead;
+  other: CompareScanHead;
+  target: string;
+  generated_at: string;
+  summary: {
+    totals: { added: number; removed: number; changed: number };
+    per_category: Record<string, { added: number; removed: number; changed: number }>;
+  };
+  categories: Record<string, CompareCategory>;
+  expired_certificates: CompareExpiredCert[];
+  notes: string[];
+}
+
 /* ---- Domain / DNS intelligence (Phase 2) ---- */
 export interface DomainSnapshot {
   id: number;

@@ -36,7 +36,7 @@ def test_health(client):
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
     assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
-    assert h["phase"] == 6
+    assert h["phase"] == 7
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 

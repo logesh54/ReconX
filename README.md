@@ -4,16 +4,16 @@ Local-first cybersecurity reconnaissance platform for **authorized** domain and 
 intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
 SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
 
-> **Build status: Phase 6 of 7 complete (v0.6.0).** Authorized **port & service
-> discovery** (naabu top-100 TCP connect scan + nmap `-sV` version detection; allowlist-aware
-> IP resolution, metadata endpoints never allowed) and passive **related assets**
-> (nameserver/mail/CNAME domains, external certificate SANs, ASNs mined from the scan's own
-> evidence — no new network requests) are live, with the **Related Assets** page,
-> scan-detail open-ports / related-assets tables, `/api/intel/ports` + `/api/intel/related`,
-> dashboard counters and expanded evidence-only graph (CDN, WAF, technologies, certificates,
-> ports, related assets). All 13 planned modules are registered (0 unavailable). Phase 7
-> remains: report generation (HTML/PDF/JSON/CSV/XLSX + evidence folder), scan comparison and
-> final acceptance. The dashboard reports only what is actually stored.
+> **Build status: Phase 7 of 7 complete (v0.7.0) — all phases delivered.** ReconX is a
+> complete local-first Domain & IP Intelligence platform: 13 reconnaissance modules across
+> RDAP/DNS/subdomain/IP intel, HTTP/tech/WAF/CDN, TLS + email security, authorized
+> port/service discovery and passive related assets — with every intelligence page,
+> scan detail, evidence-only graph, **report generation** (HTML, real PDF via WeasyPrint,
+> JSON, per-category CSV, multi-sheet XLSX, evidence folder + SHA-256 manifest) and
+> **historical scan comparison** (13 categories, added/removed/changed + newly-expired
+> certificates). Everything is loopback-only by default, active scans require explicit
+> authorization, and nothing is fabricated: sections with no data say so. Phase 7 docs:
+> `docs/PHASE-7-ACCEPTANCE.md`; all phase acceptance files live in `docs/`.
 
 ---
 
@@ -34,6 +34,7 @@ reconx scan 1.1.1.1 -p ip_intelligence --wait
 reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
 reconx scan example.com -p domain_intelligence --wait  # RDAP + DNS + email security (SPF/DMARC/DKIM)
 reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
+reconx reports                                       # list generated report bundles (generate via Reports page or POST /api/scans/<id>/reports)
 reconx stop
 ```
 
@@ -166,14 +167,20 @@ subdomains, live hosts, IP addresses, WAF/CDN providers, technologies, TLS hosts
 domains (with missing-DMARC counts), open ports and related assets plus findings from
 real rows, and the scan detail page renders RDAP registration, DNS records, subdomains,
 IP intelligence, ASN, HTTP/HTTPS analysis, WAF, CDN, technology, TLS, email-security,
-open-ports & services and related-assets tables for completed scans.
+open-ports & services and related-assets tables for completed scans. **Reports** is a live
+generation/download page: pick a completed scan, choose formats (HTML/PDF/JSON/CSV/XLSX),
+generate the bundle and download any file (PDF rendered by WeasyPrint; evidence folder and
+manifest included). **Scan Comparison** (under Explore) compares two completed scans of the
+same target and shows added / removed / changed assets with before→after values, plus
+newly-expired certificates.
 
 API: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `/graph`,
 `/log`, `/cancel`), `/api/intel/domain`, `/api/intel/dns` (+ `/{scan_id}`),
 `/api/intel/subdomains`, `/api/intel/ip` (+ `/{scan_id}`), `/api/intel/waf`,
 `/api/intel/cdn`, `/api/intel/technology`, `/api/intel/tls`, `/api/intel/email`,
 `/api/intel/ports`, `/api/intel/related`, `/api/settings`, `/api/audit`, `/api/reports`,
-tool availability via `/api/meta`. OpenAPI docs at `/api/docs`.
+`POST /api/scans/{scan_id}/reports`, `GET /api/scans/{base_id}/compare/{other_id}`, tool
+availability via `/api/meta`. OpenAPI docs at `/api/docs`.
 
 ### Phase 2 intelligence modules
 
@@ -244,8 +251,31 @@ Graph enrichment (`/api/scans/{id}/graph`): CDN providers (`served_via_cdn`), WA
 providers (`protected_by_waf`), confirmed technologies (`uses_technology`, ≤30),
 certificates (`presents_certificate`), ports under IP nodes (`exposes`, service details in
 node data) and related assets linked to the target (edge label = relationship type).
-Edges/nodes exist only when the matching rows exist; the React Flow page colours each
-node type and places ports on an inner ring.
+### Phase 7 reporting + comparison
+
+* **Report bundles** (`reconx/core/reporting.py`): `<data>/reports/<target>/scan-<NNN>/`
+  with `report.html` (self-contained, 21 sections: cover, executive summary, target,
+  domain, DNS, subdomains, IP, ASN, WAF, CDN, technologies, HTTP, TLS, email, related
+  assets, ports, observations, evidence, data sources, methodology, limitations),
+  `report.pdf` (WeasyPrint, A4 with page footers), `results.json` (meta + scan + summary
+  + results + full evidence), `report.xlsx` (17 sheets: Summary, Modules, Findings, each
+  asset section, Evidence Index), 14 per-category `*.csv`, `evidence/evidence.jsonl` +
+  `evidence/index.csv`, and `manifest.json` (sizes + SHA-256 for every file). Report DB
+  rows are replaced per scan; audit action `report.generate`; `POST
+  /api/scans/{id}/reports` accepts optional `{"formats": [...]}` (html/json/csv/xlsx/pdf).
+  Regeneration replaces that scan's directory; PDF failure is reported as a warning and
+  never blocks the rest of the bundle. Empty sections show explicit “no data”.
+* **Scan comparison** (`reconx/core/compare.py`): `GET /api/scans/{base}/compare/{other}`
+  for two completed scans of the same target (404 / 422 different_target / 409
+  scan_not_completed). Categories: subdomains, DNS records (values/ttl), IP addresses,
+  ASNs, technologies, CDN, WAF, TLS certificates (+ `expired_certificates` with
+  `newly_expired`), HTTP security headers (present/missing), open ports, related assets,
+  email security and findings — each with added / removed / changed (field-level
+  before→after) and counts/totals.
+* **UI**: Reports page (completed-scan picker, format chips, Generate report, warnings,
+  per-file download cards, storage path, bundle listing) and Scan Comparison page (base
+  / newer selectors, summary cards, totals chips, expired-certificates block, category
+  diff cards in a 2-column layout; deep-linkable via `?base=<id>&other=<id>`).
 
 ---
 
@@ -401,6 +431,8 @@ Test layout:
 | `tests/test_port_service.py` | naabu JSON / nmap XML parsers, scope-aware `resolve_host_ips` (public/private/loopback/CIDR allowlist, metadata never allowed, mixed, DNS errors), `run_naabu` + `run_nmap` argv/timeouts/missing/no-XML, runner pipeline (3 hosts, reused IP, 6 open ports, evidence, 3 findings), naabu-missing nmap fallback, nmap-failure naabu-only, blocked-scope observation, authorization gate + passive filtering |
 | `tests/test_related_assets.py` | `registrable_domain` matrix, `in_scope_name`, passive chain (10 rows: nameserver/mail domains, 3 CNAMEs, 5 ASNs; merged sources; counts/summary/evidence/finding), TLS chain with external certificate SAN, empty-evidence run, cap/dedupe |
 | `tests/test_intel_p6_api.py` | `/api/intel/ports` + `/api/intel/related` latest-per-target semantics and filters, results serializers, dashboard `open_ports` / `related_assets`, graph port/related + CDN/WAF/technology/certificate enrichment |
+| `tests/test_reporting.py` | full bundle generation (formats, 22 files, manifest SHA-256 verification, evidence jsonl/index, 21 HTML sections, results.json structure, CSV row counts, XLSX sheets/rows), format subset, PDF failure warning without breaking the bundle, regeneration cleanup, validation errors (422/404/409, path traversal), real WeasyPrint PDF render, sanitize/CSV helpers |
+| `tests/test_compare.py` | 13-category diff via mutated fakes (subdomains, DNS, IP ASN org, technologies added/removed/version, WAF toggle, TLS expired + newly_expired, HTTP header add, findings), ports + related-asset diffs, self-compare zeros, different-target 422 + missing 404 + unfinished 409 |
 
 All tests run fully offline: autouse fixtures in `conftest.py` replace RDAP, DNS, subdomain
 sources/resolution and IP intelligence network calls with deterministic fake data
@@ -411,18 +443,20 @@ sockets. Phase 4 adds deterministic per-host web fixtures (`fake_http_site`) plu
 for `probe_host` / page fetch / WhatWeb / httpx CLI / wafw00f / CNAME lookups. Phase 5
 fakes replace `collect_certificate` / `probe_protocols` / `check_hsts` / `run_testssl` and
 the email DNS lookups (`make_fake_cert`, `make_fake_email_table`). Phase 6 fakes replace
-`resolve_host_ips` / `run_naabu` / `run_nmap` (related assets uses stored rows only). Live
-network verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md`,
-`docs/PHASE-3-ACCEPTANCE.md`, `docs/PHASE-4-ACCEPTANCE.md`, `docs/PHASE-5-ACCEPTANCE.md`,
-`docs/PHASE-6-ACCEPTANCE.md`) — Phase 6 live port scan was run against allowlisted
-`127.0.0.1` with real naabu + nmap, then the allowlist was restored.
+`resolve_host_ips` / `run_naabu` / `run_nmap` (related assets uses stored rows only).
+Phase 7 fakes PDF rendering except one real WeasyPrint unit test; report API tests use
+temporary data dirs (`RECONX_DATA_DIR`) and verify generated files on disk. Live network
+verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md` … `docs/PHASE-7-ACCEPTANCE.md`)
+— Phase 6 live port scan ran against allowlisted `127.0.0.1` with real naabu + nmap then
+the allowlist was restored; Phase 7 generated real 18-page PDF reports and compared live
+scans #13→#15.
 
 Live checks used during development: `example.com` passive scan, `192.0.2.10`,
 sparse/dense `reconx status`, installer runs.
 
 ---
 
-## Known limitations (Phase 6)
+## Known limitations (Phase 7)
 
 * Registered modules (13): `scope_check`, `domain_intel`, `dns_intel`,
   `subdomain_discovery`, `ip_intel`, `http_analysis`, `tech_fingerprint`,
@@ -434,38 +468,29 @@ sparse/dense `reconx status`, installer runs.
 * Port scanning: TCP top-100 ports only (e.g. 8001 is not in nmap's top-100 set);
   max 3 hosts, 2 IPs per host, 3 IPs per scan; every IP must pass the allowlist policy
   (non-public needs explicit `security.allowed_targets`, metadata endpoints are never
-  allowed) and tools connect only to the vetted IP. Service banners are self-reported;
-  nmap connect scan `-sV --version-light` may miss services that do not answer probes.
-  If naabu is missing/fails, nmap scans `--top-ports 100`; if naabu found ports but nmap
-  is missing/fails, ports are stored without service details. Findings are inventory
-  observations, never vulnerability claims.
-* Related assets: derived only from the same scan's stored evidence (no new lookups), so
-  the sequence matters (profiles run DNS/RDAP/CDN/TLS/ASN modules before it); base-domain
-  reduction is heuristic for uncommon suffixes; a relationship does not imply ownership;
-  cap 150 rows with `truncated`.
-* Graph: evidence-only; confirmed technologies capped at 30 edges; certificate and
-  related-asset nodes keyed by row id / `related:<type>:<asset>`.
-* TLS: raw handshakes to port 443 of the apex + resolved subdomains (max 6 hosts) with
-  certificate verification disabled by design; hostname match, expiry and chain contents
-  are evaluated from the presented certificate. Legacy protocol support depends on both
-  the server and local OpenSSL policy. HSTS is read from a single GET of `https://host/`
-  without redirects. testssl.sh runs only against the apex (`--protocols --headers
-  --server-defaults`, 150 s timeout); its issues are observations (LOW–CRITICAL, deduped).
-* Email: domain targets only; 10 common DKIM selectors (`default, google, selector1, …`);
-  wildcard null DKIM records (`v=DKIM1; p=`) are grouped into one finding; DNSSEC = DS
-  presence; “Potential email spoofing exposure” is a heuristic observation.
+  allowed); tools connect only to the vetted IP; banners are self-reported; findings are
+  inventory observations. naabu/nmap are optional (nmap fallback; naabu-only ports kept
+  when version detection fails).
+* Related assets are derived only from the same scan's stored evidence (run
+  DNS/RDAP/CDN/TLS/ASN modules first, as profiles do); no new lookups; base-domain
+  reduction is heuristic for uncommon suffixes; relationship ≠ ownership; cap 150.
+* TLS: raw handshakes to port 443 (max 6 hosts) with verification disabled by design;
+  legacy-protocol support depends on local OpenSSL policy; HSTS read from one GET without
+  redirects; testssl.sh runs against the apex only (150 s timeout), issues shown as
+  observations (LOW–CRITICAL, deduped).
+* Email: domain targets; 10 common DKIM selectors; wildcard null DKIM records grouped into
+  one finding; DNSSEC = DS presence; spoofing exposure is a heuristic observation.
 * HTTP probing disables TLS verification on purpose; bodies capped at 64 KB read / 4 KB
   snippet. Host caps: HTTP/tech 12, WAF 3 URLs, CDN 20 hostnames, TLS 6, ports 3.
-* WhatWeb, ProjectDiscovery httpx, wafw00f, testssl.sh, naabu and nmap are optional:
-  missing tools are recorded and fallbacks keep the module honest.
-* Subdomain discovery caps resolution at 250 hostnames (priority to trusted source
-  labels; truncated count reported); amass gets 50 s; wildcard detection uses two random
-  labels (A/AAAA).
-* RDAP for IPs uses the IANA bootstrap root + `<root>/ip/<ip>`; cloud/hosting labels are
-  heuristics; `api.ipinfo_token` optional; secrets write-only and masked.
-* No report files yet (`reconx reports` shows an empty state; Phase 7). Scan diff UI is
-  Phase 7. `reconx db *` CLI operations target SQLite. The dashboard is unauthenticated
-  by design and must stay bound to loopback.
+* Reports: only for completed scans; regeneration replaces the scan directory; empty CSV
+  sections are 0-byte files; PDF requires WeasyPrint (failure → warning + other formats
+  still generated); binary evidence payloads are not stored. HTML report is self-contained
+  but wide tables scroll horizontally in a narrow browser window (PDF layout is A4).
+* Comparison: requires both scans completed and the same target; diffs are computed from
+  stored rows — live DNS TTL rotation legitimately appears as changed DNS records.
+* Git history is local; no cloud/API keys required; optional `api.ipinfo_token` only
+  enriches IP rows. `reconx db *` CLI operations target SQLite. The dashboard is
+  unauthenticated by design and must stay bound to loopback.
 
 ## Roadmap
 
@@ -477,4 +502,4 @@ sparse/dense `reconx status`, installer runs.
 | 4 | HTTP/HTTPS analysis, technology fingerprinting (WhatWeb + httpx), WAF detection (wafw00f + headers), CDN detection (CNAME/headers/ownership), WAF/CDN/Tech pages | ✅ done (v0.4.0) |
 | 5 | TLS/SSL analysis (Python ssl + openssl + testssl.sh), email security (SPF/DMARC/DKIM/MX/DNSSEC analysis), TLS + Email pages | ✅ done (v0.5.0) |
 | 6 | Authorized port/service discovery (naabu + nmap), related assets (DNS/RDAP/CDN/TLS/ASN derived), Related Assets page, evidence-only graph enrichment | ✅ done (v0.6.0) | next |
-| 7 | Reports (PDF/HTML/JSON/CSV/XLSX + evidence folder), scan comparison, final acceptance tests | next |
+| 7 | Report bundles (HTML/PDF/JSON/CSV/XLSX + evidence folder + manifest), scan comparison (13 categories), Reports + Scan Comparison pages, final acceptance | ✅ done (v0.7.0) |

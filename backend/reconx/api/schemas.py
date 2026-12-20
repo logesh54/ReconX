@@ -20,3 +20,8 @@ class ScanCreate(BaseModel):
 
 class SettingsUpdate(BaseModel):
     updates: dict[str, Any]
+
+
+class ReportGenerate(BaseModel):
+    """Optional report generation options (defaults to all formats)."""
+    formats: list[str] | None = None

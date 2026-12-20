@@ -6,6 +6,7 @@ import {
   Cpu,
   FileText,
   GitBranch,
+  GitCompare,
   Globe,
   History,
   Info,
@@ -60,6 +61,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     section: "Explore",
     items: [
       { to: "/graph", label: "Infrastructure Graph", icon: Share2 },
+      { to: "/compare", label: "Scan Comparison", icon: GitCompare },
       { to: "/reports", label: "Reports", icon: FileText },
     ],
   },
@@ -146,7 +148,7 @@ export default function Layout() {
         <div className="border-t border-line px-4 py-3 text-[11px] text-slate-500">
           <div className="flex items-center gap-2">
             <Wrench className="h-3.5 w-3.5" />
-            <span>ReconX {health?.version ?? "0.6.0"} · Phase {health?.phase ?? 6}</span>
+            <span>ReconX {health?.version ?? "0.7.0"} · Phase {health?.phase ?? 7}</span>
           </div>
         </div>
       </aside>
