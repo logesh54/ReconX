@@ -770,7 +770,23 @@ def test_built_frontend_contains_security_headers_tab():
     assets = root / "frontend" / "dist" / "assets"
     js = " ".join(p.read_text(errors="ignore") for p in assets.glob("*.js"))
     assert "intel/security-headers" in js
-    assert "Security Headers" in js
-    assert "Total headers evaluated" in js
-    assert "Evidence viewer" in js
-    assert "Technical explanation" in js
+    for marker in (
+        "Security Headers", "Total headers evaluated", "Correctly configured", "Missing headers",
+        "Weakly configured", "Not assessed / errors", "Severity breakdown", "Header details",
+        "Observed response value", "Technical explanation", "Security impact",
+        "Recommended remediation", "Evidence viewer", "Scan timestamp", "Evidence loaded",
+        "Filter host or URL", "Header, value, explanation",
+    ):
+        assert marker in js, marker
+    page = (root / "frontend" / "src" / "pages" / "SecurityHeadersIntelPage.tsx").read_text()
+    for marker in (
+        "Host / URL", "Assessment", "Severity", "Present", "Observed value", "Scan", "Actions",
+        "Filter assessment", "Filter header", "Filter severity", "Filter scheme",
+        "Evidence ID", "Context &amp; limitations", "View evidence",
+        "min-[1400px]:grid-cols-[minmax(0,1fr)_360px]", "min-[1700px]:table-cell",
+        "sticky right-0", "min-[1400px]:sticky",
+    ):
+        assert marker in page, marker
+    layout = (root / "frontend" / "src" / "components" / "Layout.tsx").read_text()
+    assert 'label: "Security Headers"' in layout
+    assert "Open navigation menu" in layout and "lg:ml-64" in layout

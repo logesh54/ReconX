@@ -86,7 +86,7 @@ live authorized scan + full report bundle + browser DOM/screenshot checks.
 
 ## 4. Tests and build
 
-* Full backend suite: **629 passed, 1 warning in 106.41s** (includes 60 new tests in
+* Full backend suite: **629 passed, 1 warning in 109.49s** (includes 60 new tests in
   `backend/tests/test_security_headers.py` covering all nine headers, missing/weak/valid
   configs, multi-host + subdomains, HTTP/HTTPS separation, invalid/out-of-scope redirects,
   private/loopback/metadata protection, DNS rebinding pinned-IP path, timeouts, oversized
