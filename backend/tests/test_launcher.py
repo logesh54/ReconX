@@ -361,7 +361,10 @@ def test_scan_cli_end_to_end(env):
     p = rx(data, cfg, "tools")
     assert p.returncode == 0 and "subfinder" in p.stdout and "tools available" in p.stdout
 
-    p = rx(data, cfg, "update")
+    fake_root = env["tmp"] / "no-remote-root"
+    fake_root.mkdir()
+    subprocess.run(["git", "init", "-q", str(fake_root)], check=True)
+    p = rx(data, cfg, "update", env_extra={"RECONX_HOME": str(fake_root)})
     assert p.returncode == 0 and "No git remote configured" in p.stdout
 
     logs = data / "logs"

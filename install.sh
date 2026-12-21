@@ -9,7 +9,8 @@
 #   --prefix DIR             application directory (system mode; default /opt/reconx)
 #   --bin-dir DIR            where the `reconx` launcher is written
 #   --source DIR             source checkout to install from (default: this script's dir)
-#   --skip-frontend-build    reuse an existing frontend/dist (faster re-installs / tests)
+#   --build-frontend         rebuild the React frontend with npm (requires Node.js 20+)
+#   --skip-frontend-build    use the bundled/existing frontend/dist (default when present)
 #   --skip-testssl           do not download testssl.sh
 #   --update                 reuse an existing virtualenv when dependencies still import
 #   --quiet                  only warnings/errors and the final summary
@@ -23,6 +24,7 @@ PREFIX=""
 BIN_DIR=""
 SOURCE_DIR="$SCRIPT_DIR"
 SKIP_FRONTEND=0
+BUILD_FRONTEND=0
 SKIP_TESTSSL=0
 QUIET=0
 UPDATE=0
@@ -32,14 +34,15 @@ usage() {
 ReconX installer
 
   sudo ./install.sh [options]     system install  -> /opt/reconx, /usr/local/bin/reconx
-  ./install.sh --user [options]   user install    -> ~/ReconX/.venv, ~/.local/bin/reconx
+  ./install.sh [options]          per-user install (non-root default) -> ~/ReconX/.venv, ~/.local/bin/reconx
 
 Options:
-  --user                  install for the current user (no root required)
+  --user                  force per-user install (no root required)
   --prefix DIR            application directory (default /opt/reconx in system mode)
   --bin-dir DIR           launcher directory (default /usr/local/bin or ~/.local/bin)
   --source DIR            source checkout to install from
-  --skip-frontend-build   reuse existing frontend/dist
+  --build-frontend        rebuild frontend with npm (Node.js 20+ required)
+  --skip-frontend-build   use bundled frontend/dist (default when present)
   --skip-testssl          skip testssl.sh download
   --update                reuse existing virtualenv if imports still work
   --quiet                 minimal output
@@ -61,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
     --source) SOURCE_DIR="${2:?--source needs a value}"; shift 2 ;;
     --source=*) SOURCE_DIR="${1#*=}"; shift ;;
+    --build-frontend) BUILD_FRONTEND=1; shift ;;
     --skip-frontend-build) SKIP_FRONTEND=1; shift ;;
     --skip-testssl) SKIP_TESTSSL=1; shift ;;
     --update) UPDATE=1; shift ;;
@@ -69,6 +73,12 @@ while [[ $# -gt 0 ]]; do
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
+
+# Simple clone-and-install default: a non-root user with no explicit paths gets a
+# per-user install automatically. Root (including sudo) gets the system install.
+if [[ "$MODE" == "system" && "${EUID}" -ne 0 && -z "$PREFIX" && -z "$BIN_DIR" ]]; then
+  MODE="user"
+fi
 
 if [[ "$MODE" == "user" ]]; then
   PREFIX="$SOURCE_DIR"
@@ -109,20 +119,38 @@ else
   RUN_USER="$(id -un)"
   RUN_HOME="$HOME"
 fi
-DATA_DIR="${RECONX_DATA_DIR:-$RUN_HOME/.local/share/reconx}"
-CONFIG_DIR="${RECONX_CONFIG_DIR:-$RUN_HOME/.config/reconx}"
+if [[ "$MODE" == "user" && -n "${XDG_DATA_HOME:-}" ]]; then
+  DEFAULT_DATA_BASE="$XDG_DATA_HOME"
+else
+  DEFAULT_DATA_BASE="$RUN_HOME/.local/share"
+fi
+if [[ "$MODE" == "user" && -n "${XDG_CONFIG_HOME:-}" ]]; then
+  DEFAULT_CONFIG_BASE="$XDG_CONFIG_HOME"
+else
+  DEFAULT_CONFIG_BASE="$RUN_HOME/.config"
+fi
+DATA_DIR="${RECONX_DATA_DIR:-$DEFAULT_DATA_BASE/reconx}"
+CONFIG_DIR="${RECONX_CONFIG_DIR:-$DEFAULT_CONFIG_BASE/reconx}"
 log "Install user: $RUN_USER (data: $DATA_DIR)"
 log "Source: $SOURCE_DIR"
 
-if [[ $SKIP_FRONTEND -eq 0 ]]; then
-  command -v npm >/dev/null 2>&1 || die "npm not found. Install Node.js 20+ or pass --skip-frontend-build."
-  command -v node >/dev/null 2>&1 || die "node not found. Install Node.js 20+ or pass --skip-frontend-build."
+if [[ $SKIP_FRONTEND -eq 1 && $BUILD_FRONTEND -eq 1 ]]; then
+  die "--skip-frontend-build and --build-frontend cannot be combined."
+fi
+NEED_FRONTEND_BUILD=0
+if [[ $SKIP_FRONTEND -eq 1 ]]; then
+  [[ -f "$SOURCE_DIR/frontend/dist/index.html" ]] || die "--skip-frontend-build requires an existing frontend/dist build."
+  log "Using bundled frontend build: $SOURCE_DIR/frontend/dist (Node.js not required)"
+elif [[ $BUILD_FRONTEND -eq 1 || ! -f "$SOURCE_DIR/frontend/dist/index.html" ]]; then
+  NEED_FRONTEND_BUILD=1
+  [[ $BUILD_FRONTEND -eq 1 ]] || log "No bundled frontend/dist found; Node.js 20+ is required to build it."
+  command -v npm >/dev/null 2>&1 || die "npm not found. Install Node.js 20+ (or use a release checkout that includes frontend/dist)."
+  command -v node >/dev/null 2>&1 || die "node not found. Install Node.js 20+ (or use a release checkout that includes frontend/dist)."
   NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
   [[ "$NODE_MAJOR" -ge 20 ]] || die "Node.js 20+ required to build the frontend (found $(node --version 2>/dev/null || echo none))."
   log "Node: $(node --version) · npm: $(npm --version)"
-fi
-if [[ $SKIP_FRONTEND -eq 1 && ! -f "$SOURCE_DIR/frontend/dist/index.html" ]]; then
-  die "--skip-frontend-build requires an existing frontend/dist build."
+else
+  log "Using bundled frontend build: $SOURCE_DIR/frontend/dist (Node.js not required)"
 fi
 
 # --------------------------------------------------------------------------- 2. application tree
@@ -221,7 +249,7 @@ log "Python: $("$VENV/bin/python" --version 2>&1) - dependencies verified"
 
 # --------------------------------------------------------------------------- 4. frontend
 step "Frontend"
-if [[ $SKIP_FRONTEND -eq 0 ]]; then
+if [[ $NEED_FRONTEND_BUILD -eq 1 ]]; then
   (
     cd "$SOURCE_DIR/frontend"
     if [[ -f package-lock.json ]]; then
@@ -233,7 +261,7 @@ if [[ $SKIP_FRONTEND -eq 0 ]]; then
   ) || die "Frontend build failed."
   log "Built frontend: $SOURCE_DIR/frontend/dist"
 else
-  log "Using existing frontend build: $SOURCE_DIR/frontend/dist"
+  log "Using bundled frontend build: $SOURCE_DIR/frontend/dist"
 fi
 if [[ "$MODE" == "system" && "$SOURCE_DIR" != "$APP_ROOT" ]]; then
   rm -rf "$APP_ROOT/frontend/dist"
@@ -343,6 +371,6 @@ cat <<EOF
   Data dir:   $DATA_DIR
   Config:     $CONFIG_DIR/config.toml
   Launcher:   $WRAPPER
-$([[ ":$PATH:" == *":$BIN_DIR:"* ]] || echo "  NOTE: $BIN_DIR is not in your PATH - add it or run $WRAPPER directly.")
+$([[ ":$PATH:" == *":$BIN_DIR:"* ]] || printf '  NOTE: %s is not in your PATH.\n  Run: export PATH="%s:$PATH"\n' "$BIN_DIR" "$BIN_DIR")
 
 EOF

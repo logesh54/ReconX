@@ -20,28 +20,38 @@ SQLite storage with versioned migrations and backups — bound to `127.0.0.1` on
 ## Quick start
 
 ```bash
-# System install (needs sudo): /opt/reconx + /usr/local/bin/reconx
-sudo ./install.sh
+git clone https://github.com/logesh54/ReconX.git
+cd ReconX
+./install.sh          # non-root: automatic per-user install; root/sudo: system install
+reconx                # start backend + open dashboard
+```
 
-# or per-user install (no sudo): ~/ReconX/.venv + ~/.local/bin/reconx
-./install.sh --user
+If the installer reports that `~/.local/bin` is not in your `PATH`:
 
-reconx                 # start backend, wait for health, open the dashboard
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Then use it:
+
+```bash
 reconx status
 reconx scan example.com --wait                 # quick_recon: scope_check + RDAP + DNS
 reconx scan example.com -p domain_intelligence --wait
 reconx scan 1.1.1.1 -p ip_intelligence --wait
 reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
-reconx scan example.com -p domain_intelligence --wait  # RDAP + DNS + email security (SPF/DMARC/DKIM)
 reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
 reconx reports                                       # list generated report bundles (generate via Reports page or POST /api/scans/<id>/reports)
 reconx stop
 ```
 
-Installation is idempotent. The installer verifies the OS, Python (3.12–3.14 with an
-automatic fallback interpreter search), Node ≥ 20, builds the frontend, creates the
-venv, installs `testssl.sh` with a **pinned SHA-256** check, creates data/config
-directories, runs database migrations and self-verifies the launcher.
+**No Node.js/npm is needed for a normal install:** the repository ships a prebuilt
+`frontend/dist`. Use `./install.sh --build-frontend` (or `--user --build-frontend`) only when
+you want to rebuild the React UI from source; that requires Node.js ≥ 20 and npm. Installation
+is idempotent. The installer verifies the OS, Python (3.12–3.14 with an automatic fallback
+interpreter search), creates the venv, installs `testssl.sh` with a **pinned SHA-256** check,
+creates private data/config directories, runs database migrations and self-verifies the
+launcher.
 
 ### Requirements
 
@@ -49,7 +59,7 @@ directories, runs database migrations and self-verifies the launcher.
 |---|---|---|
 | OS | Linux (Kali Rolling tested) | |
 | Python | 3.12 – 3.14 | **3.14.10 verified** with all pinned dependencies |
-| Node.js / npm | ≥ 20 (Node 24 tested) | needed for the frontend build |
+| Node.js / npm | ≥ 20 (Node 24 tested) | **optional** — only needed for `--build-frontend`; normal installs use the bundled `frontend/dist` |
 | Optional recon tools | subfinder, amass, assetfinder, dnsx, httpx (ProjectDiscovery), naabu, nmap, wafw00f, whatweb, testssl.sh, openssl, whois | discovered at runtime; missing tools never crash the app (`reconx tools`) |
 
 Python fallback: if the default `python3` fails to install/import the dependency set, the

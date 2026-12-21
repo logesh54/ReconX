@@ -13,7 +13,6 @@ htmlcov/
 
 # Node
 node_modules/
-frontend/dist/
 
 # Runtime / data
 *.db

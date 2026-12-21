@@ -119,11 +119,19 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
     data = tmp_path / "data"
     cfg = tmp_path / "cfg"
     env = clean_env(tmp_path, RECONX_DATA_DIR=data, RECONX_CONFIG_DIR=cfg)
+    # Default install must use bundled frontend/dist and never require Node/npm.
+    fake_bin = tmp_path / "no-node-bin"
+    fake_bin.mkdir()
+    for tool in ("node", "npm"):
+        script = fake_bin / tool
+        script.write_text(f"#!/bin/sh\necho '{tool} must not be called' >&2\nexit 97\n")
+        script.chmod(0o755)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
 
     p = run(
         ["bash", str(REPO_ROOT / "install.sh"), "--source", str(REPO_ROOT),
          "--prefix", str(prefix), "--bin-dir", str(bin_dir),
-         "--skip-frontend-build", "--skip-testssl", "--quiet"],
+         "--skip-testssl", "--quiet"],
         env=env, cwd=str(tmp_path),
     )
     assert p.returncode == 0, f"stdout:\n{p.stdout}\nstderr:\n{p.stderr}"
@@ -199,6 +207,45 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
               "--bin-dir", str(bin_dir), "--purge", "--yes"], env=env)
     assert u2.returncode == 0, u2.stdout + u2.stderr
     assert not data.exists() and not cfg.exists()
+
+
+@pytest.mark.slow
+def test_installer_plain_clone_auto_user_install_without_node(tmp_path):
+    """Plain `./install.sh` (no --user) gives non-root users a simple per-user install."""
+    if os.geteuid() == 0:
+        pytest.skip("auto user mode test requires non-root")
+    import shutil
+
+    src = tmp_path / "ReconX"
+    shutil.copytree(
+        REPO_ROOT, src,
+        ignore=shutil.ignore_patterns(
+            ".git", ".venv", "node_modules", "__pycache__", ".pytest_cache",
+            "testssl.sh-*", "*.pyc", ".coverage",
+        ),
+    )
+    fake_bin = tmp_path / "no-node-bin"
+    fake_bin.mkdir()
+    for tool in ("node", "npm"):
+        script = fake_bin / tool
+        script.write_text(f"#!/bin/sh\necho '{tool} must not be called' >&2\nexit 97\n")
+        script.chmod(0o755)
+    env = clean_env(tmp_path)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
+    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg-config")
+
+    p = run(["bash", str(src / "install.sh"), "--skip-testssl", "--quiet"], env=env, cwd=str(src))
+    assert p.returncode == 0, f"stdout:\n{p.stdout}\nstderr:\n{p.stderr}"
+
+    assert (src / ".venv" / "bin" / "python").is_file()
+    assert (src / "frontend" / "dist" / "index.html").is_file()
+    wrapper = tmp_path / "home" / ".local" / "bin" / "reconx"
+    assert wrapper.is_file() and os.access(wrapper, os.X_OK)
+    assert (tmp_path / "xdg-data" / "reconx" / "reconx.db").is_file()
+    assert (tmp_path / "xdg-config" / "reconx" / "config.toml").is_file()
+    v = run([str(wrapper), "--version"], env=env, cwd=str(tmp_path))
+    assert v.returncode == 0 and "0.7.0" in v.stdout
 
 
 @pytest.mark.slow
