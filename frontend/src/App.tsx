@@ -13,6 +13,7 @@ import DnsIntelPage from "./pages/DnsIntelPage";
 import SubdomainsIntelPage from "./pages/SubdomainsIntelPage";
 import IpIntelPage from "./pages/IpIntelPage";
 import WafIntelPage from "./pages/WafIntelPage";
+import SecurityHeadersIntelPage from "./pages/SecurityHeadersIntelPage";
 import CdnIntelPage from "./pages/CdnIntelPage";
 import TechnologyIntelPage from "./pages/TechnologyIntelPage";
 import TlsIntelPage from "./pages/TlsIntelPage";
@@ -34,6 +35,7 @@ export default function App() {
         <Route path="intel/subdomains" element={<SubdomainsIntelPage />} />
         <Route path="intel/dns" element={<DnsIntelPage />} />
         <Route path="intel/waf" element={<WafIntelPage />} />
+        <Route path="intel/security-headers" element={<SecurityHeadersIntelPage />} />
         <Route path="intel/cdn" element={<CdnIntelPage />} />
         <Route path="intel/technology" element={<TechnologyIntelPage />} />
         <Route path="intel/tls" element={<TlsIntelPage />} />

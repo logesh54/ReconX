@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Ban, FileJson, RefreshCw, TerminalSquare } from "lucide-react";
 import { api } from "../api";
-import type { EmailRow, Scan, ScanLog, ScanResults, TlsRow } from "../types";
+import type { EmailRow, Scan, ScanLog, ScanResults, SecurityHeaderRow, TlsRow } from "../types";
 import {
   EmptyState,
   ErrorBox,
@@ -107,6 +107,7 @@ export default function ScanDetail() {
         ["asn_information", results.asn_information.length],
         ["waf_detections", results.waf_detections.length],
         ["cdn_detections", results.cdn_detections.length],
+        ["security_headers", results.security_headers.length],
         ["technologies", results.technologies.length],
         ["tls_certificates", results.tls_certificates.length],
         ["email_security", results.email_security.length],
@@ -634,6 +635,73 @@ export default function ScanDetail() {
                       ) : (
                         <span className="text-slate-500">—</span>
                       )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Security headers */}      {results && results.security_headers.length > 0 && (
+        <div className="card mt-4">
+          <div className="flex items-center justify-between px-5 py-4">
+            <h2 className="text-sm font-semibold text-slate-200">Security headers assessment</h2>
+            <span className="text-[11px] text-slate-500">
+              {results.security_headers.length} row{results.security_headers.length === 1 ? "" : "s"} · context-sensitive observations (missing / weak / correct / not assessed / error)
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Host / URL</th>
+                  <th>Scheme</th>
+                  <th>Header</th>
+                  <th>Assessment</th>
+                  <th>Severity</th>
+                  <th>Observed value</th>
+                  <th>Explanation / remediation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.security_headers.map((h: SecurityHeaderRow) => (
+                  <tr key={h.id}>
+                    <td className="align-top">
+                      <div className="font-mono text-[12px] text-slate-100">{h.hostname}</div>
+                      <div className="max-w-[220px] break-all text-[11px] text-slate-500">{h.url}</div>
+                    </td>
+                    <td className="align-top"><span className="chip border-line bg-navy-900/60 text-[11px] text-slate-300">{h.scheme.toUpperCase()}</span></td>
+                    <td className="align-top text-[12px] text-slate-200">{h.header_label}</td>
+                    <td className="align-top">
+                      <span className={`chip border text-[11px] ${
+                        h.assessment === "correct" ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                          : h.assessment === "weak" ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                            : h.assessment === "missing" ? "border-red-500/40 bg-red-500/10 text-red-300"
+                              : h.assessment === "error" ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                                : "border-slate-500/40 bg-slate-500/10 text-slate-300"
+                      }`}>{h.assessment.replace("_", " ")}</span>
+                    </td>
+                    <td className="align-top">
+                      <span className={`chip border text-[11px] ${
+                        h.severity === "critical" || h.severity === "high" ? "border-red-500/40 bg-red-500/10 text-red-300"
+                          : h.severity === "medium" ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                            : h.severity === "low" ? "border-yellow-500/40 bg-yellow-500/10 text-yellow-200"
+                              : "border-sky-500/40 bg-sky-500/10 text-sky-300"
+                      }`}>{h.severity}</span>
+                    </td>
+                    <td className="align-top">
+                      {h.observed_value ? (
+                        <code className="block max-w-[200px] break-all text-[11px] text-slate-300" title={h.observed_value}>
+                          {h.observed_value.length > 60 ? `${h.observed_value.slice(0, 59)}…` : h.observed_value}
+                        </code>
+                      ) : <span className="text-slate-500">—</span>}
+                    </td>
+                    <td className="align-top">
+                      <div className="max-w-[360px] text-[11px] text-slate-400">{h.explanation}</div>
+                      {h.remediation && <div className="mt-1 max-w-[360px] text-[11px] text-slate-500"><span className="text-slate-400">Remediation:</span> {h.remediation}</div>}
+                      {h.evidence_id !== null && <div className="mt-1 text-[10px] text-slate-600">evidence #{h.evidence_id}</div>}
                     </td>
                   </tr>
                 ))}

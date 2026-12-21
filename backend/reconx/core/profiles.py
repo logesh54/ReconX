@@ -57,10 +57,11 @@ PROFILES: tuple[ProfileDef, ...] = (
     ProfileDef(
         id="infrastructure_discovery",
         title="Infrastructure Discovery",
-        description="Active reconnaissance: HTTP, TLS, WAF, technologies, authorized port scanning.",
+        description="Active reconnaissance: HTTP, security headers, TLS, WAF, technologies, authorized port scanning.",
         default_mode="active",
-        modules=("scope_check", "subdomain_discovery", "http_analysis", "tech_fingerprint",
-                 "cdn_detection", "waf_detection", "tls_analysis", "port_service"),
+        modules=("scope_check", "subdomain_discovery", "http_analysis", "security_headers",
+                 "tech_fingerprint", "cdn_detection", "waf_detection", "tls_analysis",
+                 "port_service"),
         icon="network",
     ),
     ProfileDef(

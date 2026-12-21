@@ -34,10 +34,11 @@ from sqlalchemy.orm import Session
 from .. import PHASE, __version__
 from ..api.serialize import (asn_to_dict, cdn_to_dict, dns_record_to_dict, domain_to_dict, email_to_dict,
                              ip_to_dict, iso, open_port_to_dict, related_asset_to_dict, row_to_dict,
-                             scan_to_dict, subdomain_to_dict, technology_to_dict, tls_to_dict, waf_to_dict)
+                             scan_to_dict, security_header_to_dict, subdomain_to_dict,
+                             technology_to_dict, tls_to_dict, waf_to_dict)
 from ..db.models import (CdnDetection, DnsRecord, Domain, EmailSecurity, Evidence, Finding, IpAddress,
-                         AsnInformation, OpenPort, RelatedAsset, Report, Scan, Subdomain, Technology,
-                         TlsCertificate, WafDetection, utcnow)
+                         AsnInformation, OpenPort, RelatedAsset, Report, Scan, SecurityHeader, Subdomain,
+                         Technology, TlsCertificate, WafDetection, utcnow)
 from ..paths import reports_dir
 from .tools import tools_summary
 
@@ -83,6 +84,7 @@ def build_report_data(db: Session, scan: Scan) -> dict[str, Any]:
         "http_analysis": [],
         "waf_detections": [waf_to_dict(x) for x in rows(WafDetection, WafDetection.id)],
         "cdn_detections": [cdn_to_dict(x) for x in rows(CdnDetection, CdnDetection.hostname)],
+        "security_headers": [security_header_to_dict(x) for x in rows(SecurityHeader, SecurityHeader.hostname)],
         "technologies": [technology_to_dict(x) for x in rows(Technology, Technology.name)],
         "tls_certificates": [tls_to_dict(x) for x in rows(TlsCertificate, TlsCertificate.hostname)],
         "email_security": [email_to_dict(x) for x in rows(EmailSecurity, EmailSecurity.domain)],
@@ -227,7 +229,8 @@ def rows_to_csv(rows: list[dict[str, Any]]) -> str:
 CSV_EXPORTS: tuple[tuple[str, str], ...] = (
     ("domain", "domain.csv"), ("dns_records", "dns.csv"), ("subdomains", "subdomains.csv"),
     ("ip_addresses", "ips.csv"), ("asn_information", "asn.csv"), ("http_analysis", "http.csv"),
-    ("waf_detections", "waf.csv"), ("cdn_detections", "cdn.csv"), ("technologies", "technologies.csv"),
+    ("waf_detections", "waf.csv"), ("cdn_detections", "cdn.csv"),
+    ("security_headers", "security_headers.csv"), ("technologies", "technologies.csv"),
     ("tls_certificates", "tls.csv"), ("email_security", "email.csv"),
     ("related_assets", "related_assets.csv"), ("open_ports", "open_ports.csv"), ("findings", "findings.csv"),
 )
@@ -298,7 +301,8 @@ def render_xlsx(data: dict[str, Any]) -> bytes:
     fill_sheet(wb.create_sheet("Findings"), data["results"]["findings"])
     sheet_titles = {"domain": "Domain", "dns_records": "DNS Records", "subdomains": "Subdomains",
                     "ip_addresses": "IP Addresses", "asn_information": "ASN", "http_analysis": "HTTP",
-                    "waf_detections": "WAF", "cdn_detections": "CDN", "technologies": "Technologies",
+                    "waf_detections": "WAF", "cdn_detections": "CDN",
+                    "security_headers": "Security Headers", "technologies": "Technologies",
                     "tls_certificates": "TLS", "email_security": "Email Security",
                     "related_assets": "Related Assets", "open_ports": "Open Ports"}
     for key, title in sheet_titles.items():
@@ -400,7 +404,7 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
                                "sha256": _sha256(blob)})
     manifest = {"report": "ReconX", "version": __version__, "scan_id": scan_id, "target": scan.target_value,
                 "generated_at": iso(generated_at), "formats": chosen, "warnings": warnings,
-                "files": manifest_files}
+                "file_count": len(manifest_files), "files": manifest_files}
     write_file("manifest.json", json.dumps(manifest, indent=2) + "\n")
 
     # DB rows (one per generated file)
@@ -601,24 +605,33 @@ Only data stored during the scan is included; empty sections explicitly show “
 </tbody></table>
 {% else %}<p class="empty">No HTTP/HTTPS analysis stored for this scan.</p>{% endif %}
 
-<!-- 13. TLS/SSL ANALYSIS -->
-<h2>13. TLS/SSL analysis</h2>
+<!-- 13. SECURITY HEADERS -->
+<h2>13. Security headers assessment</h2>
+{% if d.results.security_headers %}
+<table><thead><tr><th>Host / URL</th><th>Scheme</th><th>Header</th><th>Assessment</th><th>Severity</th><th>Present</th><th>Observed value</th><th>Technical explanation / remediation</th></tr></thead><tbody>
+{% for h in d.results.security_headers %}<tr><td><code>{{ h.hostname }}</code><br><span class="muted">{{ h.url }}</span></td><td>{{ h.scheme }}</td><td>{{ h.header_label }}</td><td>{{ h.assessment.replace("_", " ") }}</td><td><span class="pill sev-{{ h.severity or 'info' }}">{{ h.severity or "info" }}</span></td><td>{{ fmt(h.present) }}</td><td>{% if h.observed_value is not none and h.observed_value != "" %}<code>{{ fmt(h.observed_value, 180) }}</code>{% else %}—{% endif %}</td><td>{{ fmt(h.explanation, 260) }}{% if h.remediation %}<br><strong>Remediation:</strong> {{ fmt(h.remediation, 220) }}{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<p class="muted">Assessments distinguish correct, weak, missing, not assessed (for example HSTS on plain HTTP) and assessment errors. Missing or weak headers are context-sensitive hardening observations, not automatically vulnerabilities; limitations are preserved in <code>results.json</code> and the CSV/XLSX exports.</p>
+{% else %}<p class="empty">No security headers assessment stored for this scan.</p>{% endif %}
+
+<!-- 14. TLS/SSL ANALYSIS -->
+<h2>14. TLS/SSL analysis</h2>
 {% if d.results.tls_certificates %}
 <table><thead><tr><th>Hostname</th><th>Subject</th><th>Issuer</th><th>Valid until</th><th>Protocols</th><th>HSTS</th><th>Key</th></tr></thead><tbody>
 {% for t in d.results.tls_certificates %}<tr><td><code>{{ t.hostname }}</code></td><td>{{ t.subject or "—" }}</td><td>{{ t.issuer or "—" }}</td><td class="nowrap">{{ t.valid_until or "—" }}{% if t.evidence and t.evidence.status and t.evidence.status.expired %} <span class="pill sev-high">expired</span>{% endif %}</td><td>{% for p in t.protocols if p.supported %}{{ p.version }}{% if not loop.last %}, {% endif %}{% endfor %}</td><td>{{ fmt(t.hsts) }}</td><td>{{ t.public_key_type or "—" }} {{ t.key_bits or "" }}</td></tr>{% endfor %}
 </tbody></table>
 {% else %}<p class="empty">No TLS certificates stored for this scan.</p>{% endif %}
 
-<!-- 14. EMAIL SECURITY -->
-<h2>14. Email security</h2>
+<!-- 15. EMAIL SECURITY -->
+<h2>15. Email security</h2>
 {% if d.results.email_security %}
 <table><thead><tr><th>Domain</th><th>MX</th><th>SPF</th><th>DMARC</th><th>DKIM selectors</th><th>DNSSEC</th></tr></thead><tbody>
 {% for e in d.results.email_security %}<tr><td><code>{{ e.domain }}</code></td><td>{% for m in e.mx %}{{ m.preference }} {{ m.exchange }}{% if not loop.last %}<br>{% endif %}{% else %}none{% endfor %}</td><td>{% if e.spf %}{{ e.spf.all }} ({{ e.spf.lookups }} lookups){% else %}missing{% endif %}</td><td>{% if e.dmarc %}{{ e.dmarc.policy or "no p=" }}{% if e.dmarc.pct is not none %} · pct {{ e.dmarc.pct }}%{% endif %}{% else %}missing{% endif %}</td><td>{% for x in e.dkim %}{{ x.selector }}{% if not x.key_present %} (no key){% endif %}{% if not loop.last %}, {% endif %}{% else %}none at common selectors{% endfor %}</td><td>{{ fmt(e.dnssec) }}</td></tr>{% endfor %}
 </tbody></table>
 {% else %}<p class="empty">No email security analysis stored for this scan.</p>{% endif %}
 
-<!-- 15. RELATED ASSETS -->
-<h2>15. Related assets</h2>
+<!-- 16. RELATED ASSETS -->
+<h2>16. Related assets</h2>
 {% if d.results.related_assets %}
 <table><thead><tr><th>Asset</th><th>Type</th><th>Relationship</th><th>Confidence</th><th>Source</th><th>Evidence</th></tr></thead><tbody>
 {% for r in d.results.related_assets %}<tr><td><code>{{ r.asset }}</code></td><td>{{ r.asset_type or "—" }}</td><td>{{ r.relationship_type or "—" }}</td><td>{{ r.confidence }}</td><td>{{ r.discovery_source or "—" }}</td><td>{{ fmt(r.evidence, 220) }}</td></tr>{% endfor %}
@@ -626,8 +639,8 @@ Only data stored during the scan is included; empty sections explicitly show “
 <p class="muted">Derived passively from stored evidence; a relationship does not imply ownership.</p>
 {% else %}<p class="empty">No related assets stored for this scan.</p>{% endif %}
 
-<!-- 16. PORT AND SERVICE INVENTORY -->
-<h2>16. Port and service inventory (authorized scans)</h2>
+<!-- 17. PORT AND SERVICE INVENTORY -->
+<h2>17. Port and service inventory (authorized scans)</h2>
 {% if d.results.open_ports %}
 <table><thead><tr><th>Host IP</th><th>Port</th><th>Proto</th><th>State</th><th>Service</th><th>Product</th><th>Version</th><th>Banner</th><th>Source</th></tr></thead><tbody>
 {% for p in d.results.open_ports %}<tr><td><code>{{ p.ip }}</code></td><td>{{ p.port }}</td><td>{{ p.protocol }}</td><td>{{ p.state }}</td><td>{{ p.service or "—" }}</td><td>{{ p.product or "—" }}</td><td>{{ p.version or "—" }}</td><td>{{ fmt(p.banner, 120) }}</td><td>{{ p.source or "—" }}</td></tr>{% endfor %}
@@ -635,8 +648,8 @@ Only data stored during the scan is included; empty sections explicitly show “
 <p class="muted">Open ports were discovered only in authorized active scans against allowlisted addresses (TCP top-100 ports; naabu + nmap). Inventory only — not a vulnerability assessment.</p>
 {% else %}<p class="empty">No open-port inventory stored for this scan (authorized active port scan not run or no open ports found).</p>{% endif %}
 
-<!-- 17. POTENTIAL SECURITY OBSERVATIONS -->
-<h2>17. Potential security observations</h2>
+<!-- 18. POTENTIAL SECURITY OBSERVATIONS -->
+<h2>18. Potential security observations</h2>
 {% if d.results.findings %}
 <table><thead><tr><th>Finding</th><th>Severity</th><th>Classification</th><th>Confidence</th><th>Module</th><th>Description</th></tr></thead><tbody>
 {% for f in d.results.findings %}<tr><td>{{ f.title }}</td><td><span class="pill sev-{{ f.severity or 'info' }}">{{ f.severity or "info" }}</span></td><td>{{ f.classification }}</td><td>{{ f.confidence }}</td><td class="nowrap">{{ f.module or "—" }}</td><td>{{ fmt(f.description, 420) }}</td></tr>{% endfor %}
@@ -645,8 +658,8 @@ Only data stored during the scan is included; empty sections explicitly show “
 Items labelled observation or informational are not confirmed vulnerabilities and require human review.</p>
 {% else %}<p class="empty">No findings recorded for this scan.</p>{% endif %}
 
-<!-- 18. EVIDENCE -->
-<h2>18. Evidence</h2>
+<!-- 19. EVIDENCE -->
+<h2>19. Evidence</h2>
 {% if d.evidence %}
 <table><thead><tr><th>ID</th><th>Module</th><th>Kind</th><th>Source</th><th>Note</th><th>Collected</th></tr></thead><tbody>
 {% for e in d.evidence %}<tr><td>{{ e.id }}</td><td class="nowrap">{{ e.module or "—" }}</td><td class="nowrap">{{ e.kind }}</td><td>{{ fmt(e.source, 60) }}</td><td>{{ fmt(e.note, 200) }}</td><td class="nowrap">{{ e.collected_at or "—" }}</td></tr>{% endfor %}
@@ -654,29 +667,30 @@ Items labelled observation or informational are not confirmed vulnerabilities an
 <p class="muted">Raw evidence payloads are preserved in <code>evidence/evidence.jsonl</code> and in <code>results.json</code>; the table above is an index ({{ d.evidence|length }} records).</p>
 {% else %}<p class="empty">No evidence records stored for this scan.</p>{% endif %}
 
-<!-- 19. DATA SOURCES -->
-<h2>19. Data sources</h2>
+<!-- 20. DATA SOURCES -->
+<h2>20. Data sources</h2>
 {% if d.sources %}
 <ul>{% for s in d.sources %}<li>{{ s }}</li>{% endfor %}</ul>
 {% else %}<p class="empty">No external data sources recorded.</p>{% endif %}
 <p class="muted">External tools are optional; missing tools are recorded by their modules and never crash the scan.</p>
 
-<!-- 20. SCAN METHODOLOGY -->
-<h2>20. Scan methodology</h2>
+<!-- 21. SCAN METHODOLOGY -->
+<h2>21. Scan methodology</h2>
 <ul>
   <li>Scan profile <strong>{{ d.scan.profile }}</strong> ({{ d.scan.mode }} mode, authorized={{ "yes" if d.scan.authorized else "no" }}) executed by the ReconX orchestrator; each module runs isolated with its own timeouts.</li>
   <li>Passive modules use public registry data (RDAP), DNS lookups (dnspython), certificate transparency (crt.sh), passive subdomain tools when installed, and teams' Cymru whois for ASN data.</li>
-  <li>Contact modules (HTTP analysis, technology fingerprinting, WAF detection, TLS analysis, port scanning) run only in explicit authorized active mode; contacted hosts must resolve to allowlisted public addresses, redirects are scope-checked, and cloud metadata endpoints are never scanned.</li>
+  <li>Contact modules (HTTP analysis, security headers assessment, technology fingerprinting, WAF detection, TLS analysis, port scanning) run only in explicit authorized active mode; contacted hosts must resolve to allowlisted public addresses, redirects are scope-checked, and cloud metadata endpoints are never scanned.</li>
   <li>Each module records raw evidence (id, source, timestamp) and findings with classification and confidence; the report is generated only from stored rows.</li>
 </ul>
 
-<!-- 21. LIMITATIONS -->
-<h2>21. Limitations</h2>
+<!-- 22. LIMITATIONS -->
+<h2>22. Limitations</h2>
 <ul>
   <li>Open ports cover TCP top-100 ports only; UDP is not scanned. Service banners are self-reported by the services.</li>
   <li>TLS handshakes use verification disabled by design for certificate analysis; legacy protocol support depends on local OpenSSL policy; testssl.sh runs only against the apex when installed.</li>
   <li>Subdomain enumeration depends on third-party sources (crt.sh / subfinder / amass / assetfinder) and may be incomplete; results are capped and truncation is reported in module counts.</li>
   <li>CDN/WAF matches are signatures/heuristics (confirmed vs probable); cloud/hosting labels and email-spoofing exposure are heuristics, not confirmed vulnerabilities.</li>
+  <li>Security header assessments are context-sensitive observations based on response headers observed during the scan (values bounded to 500 characters); missing HSTS on plain HTTP is not assessed, probe failures are assessment errors, and browser/application policy requires human review.</li>
   <li>Findings describe observations at scan time; infrastructure and certificates change. No exploitation, credential attacks or fuzzing is performed.</li>
   <li>Report content is limited to data stored for this scan; empty sections are shown as “no data”.</li>
 </ul>

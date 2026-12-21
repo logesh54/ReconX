@@ -35,8 +35,8 @@ def test_health(client):
     h = r.json()
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
-    assert h["db"]["ok"] is True and h["db"]["revision"] == "0001"
-    assert h["phase"] == 7
+    assert h["db"]["ok"] is True and h["db"]["revision"] == "0002"
+    assert h["phase"] == 8 and h["version"] == "0.8.0"
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 
@@ -60,19 +60,19 @@ def test_meta_profiles_modules_tools(client):
     assert ip_prof["unavailable"] == []
     infra = next(p for p in m["profiles"] if p["id"] == "infrastructure_discovery")
     assert infra["modules"] == ["scope_check", "subdomain_discovery", "http_analysis",
-                                "tech_fingerprint", "cdn_detection", "waf_detection", "tls_analysis",
-                                "port_service"]
+                                "security_headers", "tech_fingerprint", "cdn_detection",
+                                "waf_detection", "tls_analysis", "port_service"]
     assert infra["unavailable"] == []
     assert [mod["name"] for mod in m["modules"]] == [
         "scope_check", "domain_intel", "dns_intel", "subdomain_discovery", "ip_intel",
-        "http_analysis", "tech_fingerprint", "cdn_detection", "waf_detection",
+        "http_analysis", "security_headers", "tech_fingerprint", "cdn_detection", "waf_detection",
         "tls_analysis", "email_security", "port_service", "related_assets"]
     assert [mod["activity"] for mod in m["modules"]] == [
         "passive", "passive", "passive", "passive", "passive",
-        "contact", "contact", "passive", "contact", "contact", "passive", "contact", "passive"]
-    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 6, 6]
+        "contact", "contact", "contact", "passive", "contact", "contact", "passive", "contact", "passive"]
+    assert [mod["phase"] for mod in m["modules"]] == [1, 2, 2, 3, 3, 4, 8, 4, 4, 4, 5, 5, 6, 6]
     auth = {mod["name"]: mod["needs_authorization"] for mod in m["modules"]}
-    assert auth["http_analysis"] is True and auth["cdn_detection"] is False
+    assert auth["http_analysis"] is True and auth["security_headers"] is True and auth["cdn_detection"] is False
     assert auth["waf_detection"] is True and auth["ip_intel"] is False
     assert auth["tls_analysis"] is True and auth["email_security"] is False
     assert auth["port_service"] is True and auth["related_assets"] is False

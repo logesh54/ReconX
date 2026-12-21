@@ -82,13 +82,14 @@ def test_generate_full_bundle(client):
     assert html.status_code == 200
     text = html.text
     assert "<title>Reconnaissance Report — example.com</title>" in text
-    assert "ReconX 0.7.0" in text and "Phase 7" in text
+    assert "ReconX 0.8.0" in text and "Phase 8" in text
     for heading in ("2. Executive summary", "3. Target information", "4. Domain registration information",
                     "5. DNS records", "6. Subdomain inventory", "7. IP intelligence", "8. ASN information",
                     "9. WAF detection", "10. CDN detection", "11. Technology fingerprinting",
-                    "12. HTTP/HTTPS analysis", "13. TLS/SSL analysis", "14. Email security",
-                    "15. Related assets", "16. Port and service inventory", "17. Potential security observations",
-                    "18. Evidence", "19. Data sources", "20. Scan methodology", "21. Limitations"):
+                    "12. HTTP/HTTPS analysis", "13. Security headers assessment",
+                    "14. TLS/SSL analysis", "15. Email security",
+                    "16. Related assets", "17. Port and service inventory", "18. Potential security observations",
+                    "19. Evidence", "20. Data sources", "21. Scan methodology", "22. Limitations"):
         assert heading in text, heading
     assert "example-dns.net" in text
     assert "No open-port inventory stored for this scan" in text
@@ -97,7 +98,7 @@ def test_generate_full_bundle(client):
 
     payload = download(client, f"example.com/scan-{sid:03d}/results.json")
     data = json.loads(payload.text)
-    assert data["meta"]["version"] == __version__ and data["meta"]["phase"] == 7
+    assert data["meta"]["version"] == __version__ and data["meta"]["phase"] == 8
     assert data["scan"]["id"] == sid and data["target"]["value"] == "example.com"
     assert data["counts"]["subdomains"] == len(res["subdomains"]) > 0
     assert len(data["evidence"]) == len(res["evidence"])
@@ -122,8 +123,8 @@ def test_generate_full_bundle(client):
     xlsx = download(client, f"example.com/scan-{sid:03d}/report.xlsx")
     wb = load_workbook(io.BytesIO(xlsx.content))
     for sheet in ("Summary", "Modules", "Findings", "Domain", "DNS Records", "Subdomains",
-                  "IP Addresses", "ASN", "CDN", "Email Security", "Related Assets", "Open Ports",
-                  "Evidence Index"):
+                  "IP Addresses", "ASN", "CDN", "Security Headers", "Email Security", "Related Assets",
+                  "Open Ports", "Evidence Index"):
         assert sheet in wb.sheetnames, sheet
     sub_sheet = wb["Subdomains"]
     assert sub_sheet.max_row == len(res["subdomains"]) + 1

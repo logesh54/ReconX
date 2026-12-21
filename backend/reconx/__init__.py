@@ -5,6 +5,6 @@ with the *system* Python (no third-party deps), so nothing heavy may be
 imported at package import time.
 """
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 APP_NAME = "reconx"
-PHASE = 7
+PHASE = 8

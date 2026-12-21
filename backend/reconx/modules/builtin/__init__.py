@@ -10,6 +10,7 @@ from . import (  # noqa: F401
     port_service,
     related_assets,
     scope_check,
+    security_headers,
     subdomain_discovery,
     tech_fingerprint,
     tls_analysis,

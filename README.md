@@ -4,16 +4,17 @@ Local-first cybersecurity reconnaissance platform for **authorized** domain and 
 intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
 SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
 
-> **Build status: Phase 7 of 7 complete (v0.7.0) — all phases delivered.** ReconX is a
-> complete local-first Domain & IP Intelligence platform: 13 reconnaissance modules across
-> RDAP/DNS/subdomain/IP intel, HTTP/tech/WAF/CDN, TLS + email security, authorized
-> port/service discovery and passive related assets — with every intelligence page,
-> scan detail, evidence-only graph, **report generation** (HTML, real PDF via WeasyPrint,
-> JSON, per-category CSV, multi-sheet XLSX, evidence folder + SHA-256 manifest) and
-> **historical scan comparison** (13 categories, added/removed/changed + newly-expired
-> certificates). Everything is loopback-only by default, active scans require explicit
-> authorization, and nothing is fabricated: sections with no data say so. Phase 7 docs:
-> `docs/PHASE-7-ACCEPTANCE.md`; all phase acceptance files live in `docs/`.
+> **Build status: Phase 8 complete (v0.8.0) — all feature phases delivered.** ReconX is a
+> complete local-first Domain & IP Intelligence platform: 14 reconnaissance modules across
+> RDAP/DNS/subdomain/IP intel, HTTP/tech/WAF/CDN, **security headers assessment**, TLS +
+> email security, authorized port/service discovery and passive related assets — with every
+> intelligence page, scan detail, evidence-only graph, dedicated Security Headers dashboard
+> tab, **report generation** (HTML, real PDF via WeasyPrint, JSON, per-category CSV,
+> multi-sheet XLSX, evidence folder + SHA-256 manifest) and **historical scan comparison**
+> (14 categories, added/removed/changed + newly-expired certificates). Everything is
+> loopback-only by default, active scans require explicit authorization, and nothing is
+> fabricated: sections with no data say so. Phase 8 docs:
+> `docs/PHASE-8-ACCEPTANCE.md`; all phase acceptance files live in `docs/`.
 
 ---
 
@@ -121,7 +122,7 @@ System mode (`sudo ./install.sh`):
 
 ```text
 /opt/reconx/
-├── backend/            Python package + Alembic migrations (migrations/versions/0001_initial_schema.py)
+├── backend/            Python package + Alembic migrations (versions/0001_initial_schema.py, 0002_security_headers.py)
 ├── frontend/dist/      built React dashboard
 ├── scripts/            fetch_testssl.sh
 ├── tools/              testssl.sh-3.2.5/ + manifest.json + checksums.txt
@@ -264,13 +265,13 @@ node data) and related assets linked to the target (edge label = relationship ty
 ### Phase 7 reporting + comparison
 
 * **Report bundles** (`reconx/core/reporting.py`): `<data>/reports/<target>/scan-<NNN>/`
-  with `report.html` (self-contained, 21 sections: cover, executive summary, target,
-  domain, DNS, subdomains, IP, ASN, WAF, CDN, technologies, HTTP, TLS, email, related
-  assets, ports, observations, evidence, data sources, methodology, limitations),
-  `report.pdf` (WeasyPrint, A4 with page footers), `results.json` (meta + scan + summary
-  + results + full evidence), `report.xlsx` (17 sheets: Summary, Modules, Findings, each
-  asset section, Evidence Index), 14 per-category `*.csv`, `evidence/evidence.jsonl` +
-  `evidence/index.csv`, and `manifest.json` (sizes + SHA-256 for every file). Report DB
+  with `report.html` (self-contained, 22 sections including Security headers assessment
+  as section 13), `report.pdf` (WeasyPrint, A4 with page footers), `results.json`
+  (meta + scan + summary + results incl. `security_headers` + full evidence), `report.xlsx`
+  (18 sheets: Summary, Modules, Findings, each asset section incl. Security Headers,
+  Evidence Index), 15 per-category `*.csv` (incl. `security_headers.csv`),
+  `evidence/evidence.jsonl` + `evidence/index.csv`, and `manifest.json` (sizes + SHA-256
+  for every file). Report DB
   rows are replaced per scan; audit action `report.generate`; `POST
   /api/scans/{id}/reports` accepts optional `{"formats": [...]}` (html/json/csv/xlsx/pdf).
   Regeneration replaces that scan's directory; PDF failure is reported as a warning and
@@ -278,14 +279,55 @@ node data) and related assets linked to the target (edge label = relationship ty
 * **Scan comparison** (`reconx/core/compare.py`): `GET /api/scans/{base}/compare/{other}`
   for two completed scans of the same target (404 / 422 different_target / 409
   scan_not_completed). Categories: subdomains, DNS records (values/ttl), IP addresses,
-  ASNs, technologies, CDN, WAF, TLS certificates (+ `expired_certificates` with
-  `newly_expired`), HTTP security headers (present/missing), open ports, related assets,
-  email security and findings — each with added / removed / changed (field-level
-  before→after) and counts/totals.
+  ASNs, technologies, CDN, WAF, security headers assessment, TLS certificates
+  (+ `expired_certificates` with `newly_expired`), HTTP security headers (present/missing),
+  open ports, related assets, email security and findings — each with added / removed /
+  changed (field-level before→after) and counts/totals. A category is compared only when
+  its owning module completed in both scans; missing collection is never a removal.
 * **UI**: Reports page (completed-scan picker, format chips, Generate report, warnings,
   per-file download cards, storage path, bundle listing) and Scan Comparison page (base
   / newer selectors, summary cards, totals chips, expired-certificates block, category
   diff cards in a 2-column layout; deep-linkable via `?base=<id>&other=<id>`).
+
+### Phase 8 security headers assessment
+
+`security_headers` (phase 8, order 55, timeout 180 s, **contact** — active +
+`authorized=true`) assesses nine browser security headers: `Content-Security-Policy`,
+`Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`,
+`Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
+`Cross-Origin-Resource-Policy`, `Cross-Origin-Embedder-Policy`.
+
+* **Probing:** target host + resolved in-scope subdomains (shared 12-host cap). If
+  `http_analysis` ran in the same scan, the module reuses its stored `http_probe` HTTPS
+  evidence and direct (non-redirect) HTTP headers; otherwise (or when HTTP redirected) it
+  probes through `web_utils.probe_url` — HTTPS may follow only pinned/IP-validated,
+  in-scope redirects; plain HTTP is always requested with `follow_redirects=False` so HTTP
+  headers are assessed separately from HTTPS. Existing DNS-rebinding, private/metadata,
+  redirect-scope, timeout and response-size controls are unchanged.
+* **Rows:** `security_headers` table (one row per scan/hostname/scheme/header, unique
+  constraint): present, observed value (bounded 500 chars), assessment
+  (`correct` / `weak` / `missing` / `not_assessed` / `error`), severity, technical
+  explanation, security impact, recommended remediation, limitation, URL, evidence id,
+  source and collected timestamp. `assessment=error` is explicit when a scheme response
+  is unavailable; it is never reported as a missing header. HSTS on plain HTTP is
+  `not_assessed` (browsers ignore it there); COEP absence is context-dependent (`info`).
+  Missing/weak headers are observations, not automatically vulnerabilities; findings are
+  one per `(scheme, host, URL)` with full context, and duplicate findings/rows are
+  prevented.
+* **Evidence/reporting/API:** per-scheme `security_headers_assessment` evidence (only the
+  nine header values + status/redirect metadata; no cookies or other headers), one
+  `security_headers` summary evidence; results API includes `security_headers`;
+  `/api/intel/security-headers` returns latest per key with `target` and `scan_id`
+  filters; reports include HTML/PDF section 13, `results.json`, `security_headers.csv`,
+  XLSX sheet, evidence JSONL/index and manifest entries. Comparison category
+  `security_headers` is coverage-gated (not comparable when either scan did not complete
+  the module), with added/removed/changed before→after values.
+* **UI:** dedicated **Security Headers** navigation tab (`/intel/security-headers`):
+  overview stat cards (total evaluated, correctly configured, missing, weakly configured,
+  not assessed/errors), severity breakdown, host/URL + text + assessment/header/severity/
+  scheme filters, assessment table, detail panel (observed value, technical explanation,
+  impact, remediation, limitations, scan timestamp + scan ID) and lazy raw-evidence
+  viewer, plus CSV/JSON export. Scan detail also renders the assessment table.
 
 ---
 
@@ -308,16 +350,16 @@ reconx (CLI launcher, stdlib only)
 
 Adding a reconnaissance module = create `reconx/modules/builtin/<name>.py`, define a
 `ModuleSpec`, call `register(spec, runner)`; the core, API, UI and database are untouched
-(the database schema already contains the 21 tables for all planned result types).
+(the database schema contains all 22 tables for the delivered result types).
 
-### Database (21 tables)
+### Database (22 tables)
 
 `targets`, `scans`, `scan_modules`, `scan_logs`, `domains`, `dns_records`, `subdomains`,
-`ip_addresses`, `asn_information`, `waf_detections`, `cdn_detections`, `technologies`,
-`tls_certificates`, `email_security`, `related_assets`, `open_ports`, `findings`,
-`evidence`, `reports`, `application_settings`, `audit_logs`.
+`ip_addresses`, `asn_information`, `waf_detections`, `cdn_detections`, `security_headers`,
+`technologies`, `tls_certificates`, `email_security`, `related_assets`, `open_ports`,
+`findings`, `evidence`, `reports`, `application_settings`, `audit_logs`.
 
-* **Migrations:** Alembic (`backend/migrations`, rev `0001`). Migrations run automatically
+* **Migrations:** Alembic (`backend/migrations`, current head `0002_security_headers`; `0001` initial schema). Migrations run automatically
   on server start (with a pre-migration backup when the schema is behind) and manually
   via `reconx db migrate`.
 * **Backups:** consistent SQLite online backup API → `~/.local/share/reconx/backups/`
@@ -419,7 +461,7 @@ Test layout:
 | File | Covers |
 |---|---|
 | `tests/test_validation.py` | domain / IPv4 / IPv6 / IDNA validation, restricted ranges, metadata block, allowlist semantics |
-| `tests/test_db.py` | migration to head, 21 tables, idempotent upgrade, pre-migration backup, backup/list/retention, restore roundtrip + safety copy, invalid restore rejection, FK enforcement |
+| `tests/test_db.py` | migration to head `0002`, 22 tables, idempotent upgrade, pre-migration backup, backup/list/retention, restore roundtrip + safety copy, invalid restore rejection, FK enforcement |
 | `tests/test_api.py` | health, meta, dashboard aggregates, scan lifecycle, invalid requests (422 codes), allowlist flow, active authorization, audit, secret masking, settings validation, reports download + traversal block, Host/Origin protections, security headers, rate limit, SPA fallback |
 | `tests/test_orchestrator.py` | module failure isolation, timeout, all-failed scan, evidence/findings, cancel running/queued, restart reconciliation, concurrency semaphore, profile resolution |
 | `tests/test_launcher.py` | real backend subprocess: start/status/stop/restart, duplicate-instance protection, stale PID cleanup, foreign PID safety, port fallback/strict port, browser opens only after health (+ no duplicate tab, `--no-browser`), scan/scans/reports/tools/update CLI, db migrate/backup/restore CLI |
@@ -434,15 +476,16 @@ Test layout:
 | `tests/test_tech_fingerprint.py` | header/cookie/body fingerprint rules, categorization, WhatWeb parser (real sample + malformed), httpx JSON parser, tool wrappers (argv/timeouts/exit codes/missing), merge logic, runner (12 rows / 7 confirmed / 5 probable, URLs from http evidence, disclosure findings), tools-missing built-in run, page-fetch failure |
 | `tests/test_waf_detection.py` | provider normalisation (20 cases), wafw00f parser (real JSON sample), header heuristics (15 cases, x-cdn edge), tool wrapper (argv/exit/timeout/empty), runner (target URL only, discovered subdomains ignored, confirmed detection, evidence, findings), wafw00f-missing header-only run, zero-detection summary |
 | `tests/test_cdn_detection.py` | CNAME suffix boundaries, header signals (14 cases), ownership signals (11 orgs + dedupe), `analyze_host` confidence ranking, runner (target host only with subdomains stored and ignored, Cloudflare confirmed), ownership-only probable observation, passive single-host run, CNAME exception containment |
-| `tests/test_intel_p4_api.py` | full active chain counts/results/evidence/findings, `/api/intel/waf`, `/api/intel/cdn`, `/api/intel/technology` latest-per-key + filters + 404 + limits, dashboard waf/cdn/tech/findings counters, active-profile authorization gate |
+| `tests/test_intel_p4_api.py` | full active chain counts/results/evidence/findings, `/api/intel/waf`, `/api/intel/cdn`, `/api/intel/security-headers`, `/api/intel/technology` latest-per-key + filters + 404 + limits, dashboard waf/cdn/tech/findings counters, active-profile authorization gate |
 | `tests/test_email_security.py` | MX parsing/sorting, SPF qualifiers (+/-/~/?) and lookup counting incl. multiple records and limit, DMARC tags/policy/pct/issues, DKIM tags/empty key/non-DKIM records, `analyze_email` on clean (example.com, strong.test), weak (8 findings incl. exposure), missing (5 findings), NXDOMAIN (6 findings), revoked-key and policy-edge cases, multi empty-key collapse, runner counts/summary/rows/evidence/findings, wildcard-empty DKIM summary, IP-target skip |
 | `tests/test_tls_analysis.py` | hostname matching (SAN/CN/wildcard/IP), certificate status (valid/expired/expiring/not-yet/self-signed), x509 text parsing, testssl JSON dedupe/filter/variants, `run_testssl` argv/timeout/no-output/missing tool, full chain runner (5 hosts, 4 certs, expired/mismatch/self-signed/legacy/HSTS/testssl counts, rows, evidence, 10 findings), testssl-missing and testssl-error runs, passive filtering + authorization gate, probe-exception tolerance |
 | `tests/test_intel_p5_api.py` | `/api/intel/tls` + `/api/intel/email` latest-per-key / scan_id / target / limit / 404 semantics, `/api/scans/{id}/results` TLS + email serializers, dashboard `tls_hosts` / `email_domains` / `email_dmarc_missing`, phase/version 5 |
 | `tests/test_port_service.py` | naabu JSON / nmap XML parsers, scope-aware `resolve_host_ips` (public/private/loopback/CIDR allowlist, metadata never allowed, mixed, DNS errors), `run_naabu` + `run_nmap` argv/timeouts/missing/no-XML, runner pipeline (3 hosts, reused IP, 6 open ports, evidence, 3 findings), naabu-missing nmap fallback, nmap-failure naabu-only, blocked-scope observation, authorization gate + passive filtering |
 | `tests/test_related_assets.py` | `registrable_domain` matrix, `in_scope_name`, passive chain (10 rows: nameserver/mail domains, 3 CNAMEs, 5 ASNs; merged sources; counts/summary/evidence/finding), TLS chain with external certificate SAN, empty-evidence run, cap/dedupe |
 | `tests/test_intel_p6_api.py` | `/api/intel/ports` + `/api/intel/related` latest-per-target semantics and filters, results serializers, dashboard `open_ports` / `related_assets`, graph port/related + CDN/WAF/technology/certificate enrichment |
-| `tests/test_reporting.py` | full bundle generation (formats, 22 files, manifest SHA-256 verification, evidence jsonl/index, 21 HTML sections, results.json structure, CSV row counts, XLSX sheets/rows), format subset, PDF failure warning without breaking the bundle, regeneration cleanup, validation errors (422/404/409, path traversal), real WeasyPrint PDF render, sanitize/CSV helpers |
-| `tests/test_compare.py` | 13-category diff via mutated fakes (subdomains, DNS, IP ASN org, technologies added/removed/version, WAF toggle, TLS expired + newly_expired, HTTP header add, findings), ports + related-asset diffs, self-compare zeros, different-target 422 + missing 404 + unfinished 409 |
+| `tests/test_reporting.py` | full bundle generation (all formats, manifest SHA-256 verification, evidence jsonl/index, 22 HTML sections incl. Security headers, results.json structure, CSV row counts, XLSX sheets incl. Security Headers, format subset, PDF failure warning, regeneration cleanup, validation errors, real WeasyPrint PDF render, sanitize/CSV helpers) |
+| `tests/test_security_headers.py` | nine-header rules (missing/weak/correct/not_assessed/error), context-sensitive HSTS/XFO/COEP, oversized/malformed values, runner (HTTPS/HTTP separate, reuse of http_probe evidence, multiple hosts + subdomains, error rows, all-weak/all-valid configs, duplicate DB/finding prevention), results/intel APIs, reports (HTML/PDF/JSON/CSV/XLSX/evidence/manifest), HTML escaping, comparison (changed + not_comparable), safety (pinned-IP + SNI, private/loopback/metadata blocking, out-of-scope redirects, no HTTP redirect following, timeout + oversized response bounds), 0001→0002 history-preserving migration, built frontend asset check |
+| `tests/test_compare.py` | 14-category diff via mutated fakes (subdomains, DNS, IP ASN org, technologies added/removed/version, WAF toggle, TLS expired + newly_expired, HTTP header add, findings), ports + related-asset diffs, self-compare zeros, different-target 422 + missing 404 + unfinished 409 |
 
 All tests run fully offline: autouse fixtures in `conftest.py` replace RDAP, DNS, subdomain
 sources/resolution and IP intelligence network calls with deterministic fake data
@@ -455,26 +498,30 @@ fakes replace `collect_certificate` / `probe_protocols` / `check_hsts` / `run_te
 the email DNS lookups (`make_fake_cert`, `make_fake_email_table`). Phase 6 fakes replace
 `resolve_host_ips` / `run_naabu` / `run_nmap` (related assets uses stored rows only).
 Phase 7 fakes PDF rendering except one real WeasyPrint unit test; report API tests use
-temporary data dirs (`RECONX_DATA_DIR`) and verify generated files on disk. Live network
-verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md` … `docs/PHASE-7-ACCEPTANCE.md`)
+temporary data dirs (`RECONX_DATA_DIR`) and verify generated files on disk. Phase 8 adds
+`_fake_security_probe_url` (with a real `web_utils.probe_url` path exercised under
+`httpx.MockTransport` for pinning/redirect/timeout/oversize safety). Live network
+verification is done manually (see `docs/PHASE-2-ACCEPTANCE.md` … `docs/PHASE-8-ACCEPTANCE.md`)
 — Phase 6 live port scan ran against allowlisted `127.0.0.1` with real naabu + nmap then
-the allowlist was restored; Phase 7 generated real 18-page PDF reports and compared live
-scans #13→#15.
+the allowlist was restored; Phase 7 generated real reports and compared live scans; Phase 8
+ran an authorized live security headers scan, validated all report formats and captured the
+Security Headers dashboard screenshot (`docs/screenshots/phase8-security-headers.png`).
 
 Live checks used during development: `example.com` passive scan, `192.0.2.10`,
 sparse/dense `reconx status`, installer runs.
 
 ---
 
-## Known limitations (Phase 7)
+## Known limitations (Phase 8)
 
-* Registered modules (13): `scope_check`, `domain_intel`, `dns_intel`,
-  `subdomain_discovery`, `ip_intel`, `http_analysis`, `tech_fingerprint`,
-  `cdn_detection`, `waf_detection`, `tls_analysis`, `email_security`, `port_service`,
-  `related_assets`. None are reported `unavailable`.
-* Contact modules (`http_analysis`, `tech_fingerprint`, `waf_detection`, `tls_analysis`,
-  `port_service`) require `mode=active` + `authorized=true`; passive mode filters them out
-  and reports `filtered_modules`. Everything else is passive.
+* Registered modules (14): `scope_check`, `domain_intel`, `dns_intel`,
+  `subdomain_discovery`, `ip_intel`, `http_analysis`, `security_headers`,
+  `tech_fingerprint`, `cdn_detection`, `waf_detection`, `tls_analysis`, `email_security`,
+  `port_service`, `related_assets`. None are reported `unavailable`.
+* Contact modules (`http_analysis`, `security_headers`, `tech_fingerprint`,
+  `waf_detection`, `tls_analysis`, `port_service`) require `mode=active` +
+  `authorized=true`; passive mode filters them out and reports `filtered_modules`.
+  Everything else is passive.
 * Port scanning: TCP top-100 ports only (e.g. 8001 is not in nmap's top-100 set);
   max 3 hosts, 2 IPs per host, 3 IPs per scan; every IP must pass the allowlist policy
   (non-public needs explicit `security.allowed_targets`, metadata endpoints are never
@@ -493,6 +540,13 @@ sparse/dense `reconx status`, installer runs.
 * HTTP probing disables TLS verification on purpose; bodies capped at 64 KB read / 4 KB
   snippet. Host caps: HTTP/tech 12, TLS 6, ports 3. WAF detection and CDN detection
   evaluate only the scan target host (the apex or IP), never discovered subdomains.
+* Security headers: assessments are context-sensitive observations, not automatic
+  vulnerabilities; header values are bounded to 500 characters; HTTP is assessed from the
+  direct response without following redirects while HTTPS may follow pinned/in-scope
+  redirects; HSTS on HTTP is `not_assessed`; unavailable scheme responses produce explicit
+  `error` rows/findings rather than missing headers; browser/application policy still needs
+  human review. The module runs only in authorized active scans and reuses same-scan
+  `http_probe` evidence when available.
 * Reports: only for completed scans; regeneration replaces the scan directory; empty CSV
   sections are 0-byte files; PDF requires WeasyPrint (failure → warning + other formats
   still generated); binary evidence payloads are not stored. HTML report is self-contained
@@ -513,4 +567,5 @@ sparse/dense `reconx status`, installer runs.
 | 4 | HTTP/HTTPS analysis, technology fingerprinting (WhatWeb + httpx), WAF detection (wafw00f + headers), CDN detection (CNAME/headers/ownership), WAF/CDN/Tech pages | ✅ done (v0.4.0) |
 | 5 | TLS/SSL analysis (Python ssl + openssl + testssl.sh), email security (SPF/DMARC/DKIM/MX/DNSSEC analysis), TLS + Email pages | ✅ done (v0.5.0) |
 | 6 | Authorized port/service discovery (naabu + nmap), related assets (DNS/RDAP/CDN/TLS/ASN derived), Related Assets page, evidence-only graph enrichment | ✅ done (v0.6.0) | next |
-| 7 | Report bundles (HTML/PDF/JSON/CSV/XLSX + evidence folder + manifest), scan comparison (13 categories), Reports + Scan Comparison pages, final acceptance | ✅ done (v0.7.0) |
+| 7 | Report bundles (HTML/PDF/JSON/CSV/XLSX + evidence folder + manifest), scan comparison, Reports + Scan Comparison pages, final acceptance | ✅ done (v0.7.0) |
+| 8 | Security Headers assessment module (9 headers, HTTPS+HTTP, evidence/findings), Security Headers dashboard tab, reports + comparison integration, tests and acceptance | ✅ implemented (v0.8.0) |

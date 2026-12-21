@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for ReconX (21 tables).
+"""SQLAlchemy ORM models for ReconX (22 tables).
 
 Conventions:
   * every table has a surrogate integer primary key
@@ -259,6 +259,38 @@ class CdnDetection(IdMixin, CreatedAtMixin, Base):
     collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SecurityHeader(IdMixin, CreatedAtMixin, Base):
+    __tablename__ = "security_headers"
+    __table_args__ = (
+        UniqueConstraint("scan_id", "hostname", "scheme", "header_name",
+                         name="uq_security_headers_scan_target_header"),
+        Index("ix_security_headers_scan_host", "scan_id", "hostname"),
+    )
+
+    scan_id: Mapped[int] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostname: Mapped[str] = mapped_column(String(253), nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    scheme: Mapped[str] = mapped_column(String(8), nullable=False)  # https | http
+    header_name: Mapped[str] = mapped_column(String(64), nullable=False)  # lowercase canonical
+    header_label: Mapped[str] = mapped_column(String(96), nullable=False)
+    present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    observed_value: Mapped[str | None] = mapped_column(Text)
+    assessment: Mapped[str] = mapped_column(String(20), nullable=False)
+    # correct | weak | missing | not_assessed | error
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    impact: Mapped[str] = mapped_column(Text, nullable=False)
+    remediation: Mapped[str] = mapped_column(Text, nullable=False)
+    limitation: Mapped[str | None] = mapped_column(Text)
+    evidence_id: Mapped[int | None] = mapped_column(
+        ForeignKey("evidence.id", ondelete="SET NULL")
+    )
+    source: Mapped[str] = mapped_column(String(64), nullable=False, default="reconx.security_headers")
+    collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Technology(IdMixin, CreatedAtMixin, Base):
     __tablename__ = "technologies"
 
@@ -430,7 +462,7 @@ class AuditLog(IdMixin, CreatedAtMixin, Base):
 ALL_TABLES = [
     "targets", "scans", "scan_modules", "scan_logs", "domains", "dns_records",
     "subdomains", "ip_addresses", "asn_information", "waf_detections",
-    "cdn_detections", "technologies", "tls_certificates", "email_security",
+    "cdn_detections", "security_headers", "technologies", "tls_certificates", "email_security",
     "related_assets", "open_ports", "findings", "evidence", "reports",
     "application_settings", "audit_logs",
 ]

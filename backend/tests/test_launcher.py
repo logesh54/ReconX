@@ -385,9 +385,9 @@ def test_db_cli_migrate_backup_restore(env):
     data, cfg = env["data"], env["config"]
     p = rx(data, cfg, "db", "migrate")
     assert p.returncode == 0, p.stderr
-    assert "0001" in p.stdout
+    assert "0002" in p.stdout
     p = rx(data, cfg, "db", "status")
-    assert p.returncode == 0 and "Revision:  0001" in p.stdout and "21/21 expected" in p.stdout
+    assert p.returncode == 0 and "Revision:  0002" in p.stdout and "22/22 expected" in p.stdout
 
     p = rx(data, cfg, "db", "backup", "--label", "pytest")
     assert p.returncode == 0 and "Backup written" in p.stdout

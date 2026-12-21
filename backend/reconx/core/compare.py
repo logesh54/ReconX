@@ -2,8 +2,8 @@
 
 Compares two completed scans of the same target and reports added / removed /
 changed assets per category: subdomains, DNS records, IP addresses, technologies,
-CDN indicators, WAF indicators, TLS certificates (incl. newly expired), HTTP
-security headers, open ports, related assets, email security and findings.
+CDN indicators, WAF indicators, security headers, TLS certificates (incl. newly expired),
+HTTP security headers, open ports, related assets, email security and findings.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from ..api.serialize import iso
 from ..db.models import (AsnInformation, CdnDetection, DnsRecord, EmailSecurity, Evidence, Finding,
-                         IpAddress, OpenPort, RelatedAsset, Scan, ScanModule, Subdomain, Technology,
-                         TlsCertificate, WafDetection)
+                         IpAddress, OpenPort, RelatedAsset, Scan, ScanModule, SecurityHeader, Subdomain,
+                         Technology, TlsCertificate, WafDetection)
 from .reporting import SECURITY_HEADERS
 
 
@@ -93,6 +93,19 @@ def _waf(db: Session, sid: int) -> dict[str, dict]:
     for r in db.scalars(select(WafDetection).where(WafDetection.scan_id == sid)).all():
         out[r.url] = {"url": r.url, "provider": r.provider or "", "detected": bool(r.detected),
                       "confidence": r.confidence or "", "detection_method": r.detection_method or ""}
+    return out
+
+
+def _security_headers(db: Session, sid: int) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for r in db.scalars(select(SecurityHeader).where(SecurityHeader.scan_id == sid)).all():
+        key = f"{r.scheme}|{r.hostname}|{r.header_name}"
+        out[key] = {
+            "hostname": r.hostname, "url": r.url, "scheme": r.scheme,
+            "header_name": r.header_name, "header_label": r.header_label,
+            "present": bool(r.present), "observed_value": r.observed_value or "",
+            "assessment": r.assessment or "", "severity": r.severity or "",
+        }
     return out
 
 
@@ -208,6 +221,7 @@ CATEGORY_MODULES: dict[str, tuple[str, ...]] = {
     "technologies": ("tech_fingerprint",),
     "cdn": ("cdn_detection",),
     "waf": ("waf_detection",),
+    "security_headers": ("security_headers",),
     "tls_certificates": ("tls_analysis",),
     "http_headers": ("http_analysis",),
     "open_ports": ("port_service",),
@@ -223,6 +237,7 @@ _CATEGORY_FIELDS: dict[str, list[str]] = {
     "technologies": ["version", "category", "confidence"],
     "cdn": ["provider", "detected", "confidence", "cname"],
     "waf": ["provider", "detected", "confidence", "detection_method"],
+    "security_headers": ["present", "observed_value", "assessment", "severity"],
     "tls_certificates": ["subject", "issuer", "valid_until", "san", "protocols", "hsts", "expired"],
     "http_headers": ["https_available", "server", "present", "missing"],
     "open_ports": ["state", "service", "product", "version"],
@@ -289,7 +304,8 @@ def compare_scans(db: Session, base_id: int, other_id: int) -> dict[str, Any]:
     other_mods = _module_states(db, other_id)
     builders = {
         "subdomains": _subdomains, "dns_records": _dns, "ip_addresses": _ips, "asns": _asns,
-        "technologies": _technologies, "cdn": _cdn, "waf": _waf, "tls_certificates": _tls,
+        "technologies": _technologies, "cdn": _cdn, "waf": _waf,
+        "security_headers": _security_headers, "tls_certificates": _tls,
         "http_headers": _http_headers, "open_ports": _ports, "related_assets": _related,
         "email_security": _email,
     }

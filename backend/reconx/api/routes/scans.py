@@ -26,6 +26,7 @@ from ...db.models import (
     Scan,
     ScanLog,
     ScanModule,
+    SecurityHeader,
     Subdomain,
     Target,
     Technology,
@@ -48,6 +49,7 @@ from ..serialize import (
     related_asset_to_dict,
     row_to_dict,
     scan_to_dict,
+    security_header_to_dict,
     subdomain_to_dict,
     technology_to_dict,
     tls_to_dict,
@@ -281,6 +283,13 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
             cdn_to_dict(x)
             for x in db.scalars(
                 select(CdnDetection).where(CdnDetection.scan_id == scan_id).order_by(CdnDetection.hostname)
+            ).all()
+        ],
+        "security_headers": [
+            security_header_to_dict(x)
+            for x in db.scalars(
+                select(SecurityHeader).where(SecurityHeader.scan_id == scan_id)
+                .order_by(SecurityHeader.hostname, SecurityHeader.scheme, SecurityHeader.id)
             ).all()
         ],
         "technologies": [

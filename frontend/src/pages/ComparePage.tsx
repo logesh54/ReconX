@@ -13,6 +13,7 @@ const CATEGORY_LABELS: [string, string][] = [
   ["technologies", "Technologies"],
   ["cdn", "CDN indicators"],
   ["waf", "WAF indicators"],
+  ["security_headers", "Security headers assessment"],
   ["tls_certificates", "TLS certificates"],
   ["http_headers", "HTTP security headers"],
   ["open_ports", "Open ports"],
@@ -29,6 +30,7 @@ const REL_LABELS: Record<string, string> = {
   technologies: "Technology",
   cdn: "CDN",
   waf: "WAF",
+  security_headers: "Security header",
   tls_certificates: "Certificate",
   http_headers: "Host",
   open_ports: "Port",
@@ -58,6 +60,7 @@ function itemHeadline(cat: string, item: Record<string, unknown>): string {
     case "technologies": return `${str("name")} ${str("version")}`.trim();
     case "cdn": return str("hostname");
     case "waf": return str("url");
+    case "security_headers": return `${str("scheme")}://${str("hostname")} · ${str("header_label") || str("header_name")}`;
     case "tls_certificates": return str("hostname");
     case "http_headers": return str("host");
     case "open_ports": return `${str("ip")}:${item.port ?? ""}/${str("protocol")}`;

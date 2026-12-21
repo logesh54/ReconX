@@ -210,6 +210,29 @@ def cdn_to_dict(r) -> dict:
     }
 
 
+def security_header_to_dict(r) -> dict:
+    return {
+        "id": r.id,
+        "scan_id": r.scan_id,
+        "hostname": r.hostname,
+        "url": r.url,
+        "scheme": r.scheme,
+        "header_name": r.header_name,
+        "header_label": r.header_label,
+        "present": bool(r.present),
+        "observed_value": r.observed_value,
+        "assessment": r.assessment,
+        "severity": r.severity,
+        "explanation": r.explanation,
+        "impact": r.impact,
+        "remediation": r.remediation,
+        "limitation": r.limitation,
+        "evidence_id": r.evidence_id,
+        "source": r.source,
+        "collected_at": iso(r.collected_at),
+    }
+
+
 def technology_to_dict(r) -> dict:
     return {
         "id": r.id,

@@ -155,7 +155,7 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
 
     con = sqlite3.connect(data / "reconx.db")
     try:
-        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0001"
+        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002"
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"scans", "scan_modules", "targets", "application_settings"} <= tables
     finally:
@@ -245,7 +245,7 @@ def test_installer_plain_clone_auto_user_install_without_node(tmp_path):
     assert (tmp_path / "xdg-data" / "reconx" / "reconx.db").is_file()
     assert (tmp_path / "xdg-config" / "reconx" / "config.toml").is_file()
     v = run([str(wrapper), "--version"], env=env, cwd=str(tmp_path))
-    assert v.returncode == 0 and "0.7.0" in v.stdout
+    assert v.returncode == 0 and "0.8.0" in v.stdout
 
 
 @pytest.mark.slow

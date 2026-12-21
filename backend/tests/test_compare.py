@@ -141,8 +141,9 @@ def test_compare_categories_added_removed_changed(client, monkeypatch):
     assert cmp["base"]["id"] == s1["id"] and cmp["other"]["id"] == s2["id"]
     cats = cmp["categories"]
     assert set(cats) == {"subdomains", "dns_records", "ip_addresses", "asns", "technologies", "cdn",
-                         "waf", "tls_certificates", "http_headers", "open_ports", "related_assets",
-                         "email_security", "findings"}
+                         "waf", "security_headers", "tls_certificates", "http_headers", "open_ports",
+                         "related_assets", "email_security", "findings"}
+    assert cats["security_headers"]["status"] == "not_comparable"
 
     sub = cats["subdomains"]
     added_hosts = {s["hostname"] for s in sub["added"]}

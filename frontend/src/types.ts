@@ -363,6 +363,27 @@ export interface CdnRow {
   collected_at: string | null;
 }
 
+export interface SecurityHeaderRow {
+  id: number;
+  scan_id: number;
+  hostname: string;
+  url: string;
+  scheme: string;
+  header_name: string;
+  header_label: string;
+  present: boolean;
+  observed_value: string | null;
+  assessment: "correct" | "weak" | "missing" | "not_assessed" | "error";
+  severity: "info" | "low" | "medium" | "high" | "critical";
+  explanation: string;
+  impact: string;
+  remediation: string;
+  limitation: string | null;
+  evidence_id: number | null;
+  source: string | null;
+  collected_at: string | null;
+}
+
 export interface TechnologyRow {
   id: number;
   scan_id: number;
@@ -519,6 +540,7 @@ export interface ScanResults {
   http_analysis: HttpProbeRow[];
   waf_detections: WafRow[];
   cdn_detections: CdnRow[];
+  security_headers: SecurityHeaderRow[];
   technologies: TechnologyRow[];
   tls_certificates: TlsRow[];
   email_security: EmailRow[];
@@ -779,6 +801,11 @@ export interface WafSnapshot extends WafRow {
 }
 
 export interface CdnSnapshot extends CdnRow {
+  target: string | null;
+  scan_created_at: string | null;
+}
+
+export interface SecurityHeaderSnapshot extends SecurityHeaderRow {
   target: string | null;
   scan_created_at: string | null;
 }

@@ -14,6 +14,7 @@ import {
   Link2,
   Lock,
   Mail,
+  Menu,
   PlusCircle,
   Radar,
   Search,
@@ -21,7 +22,9 @@ import {
   Settings,
   Share2,
   Shield,
+  ShieldCheck,
   Wrench,
+  X,
 } from "lucide-react";
 import { api } from "../api";
 import type { Health } from "../types";
@@ -50,6 +53,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { to: "/intel/subdomains", label: "Subdomain Discovery", icon: GitBranch },
       { to: "/intel/dns", label: "DNS Intelligence", icon: Search },
       { to: "/intel/waf", label: "WAF Detection", icon: Shield },
+      { to: "/intel/security-headers", label: "Security Headers", icon: ShieldCheck },
       { to: "/intel/cdn", label: "CDN Detection", icon: Cloud },
       { to: "/intel/technology", label: "Technology Fingerprinting", icon: Cpu },
       { to: "/intel/tls", label: "TLS/SSL Analysis", icon: Lock },
@@ -77,6 +81,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
 export default function Layout() {
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -101,7 +106,25 @@ export default function Layout() {
 
   return (
     <div className="flex min-h-screen bg-navy-950 text-slate-200">
-      <aside className="fixed inset-y-0 left-0 z-20 flex w-64 flex-col border-r border-line bg-[#070c17]">
+      {menuOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation menu"
+          className="fixed inset-0 z-20 bg-black/60 lg:hidden"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 z-30 flex w-64 flex-col border-r border-line bg-[#070c17] lg:left-0 ${menuOpen ? "left-0" : "-left-64"}`}
+      >
+        <button
+          type="button"
+          aria-label="Close navigation menu"
+          className="absolute right-3 top-4 rounded-md p-1.5 text-slate-400 hover:bg-navy-800 hover:text-slate-100 lg:hidden"
+          onClick={() => setMenuOpen(false)}
+        >
+          <X className="h-4 w-4" />
+        </button>
         <Link to="/" className="flex items-center gap-3 border-b border-line px-5 py-4">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/15 text-blue-300">
             <Radar className="h-5 w-5" />
@@ -128,6 +151,7 @@ export default function Layout() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    onClick={() => setMenuOpen(false)}
                     className={({ isActive }) =>
                       `flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors ${
                         isActive
@@ -148,16 +172,24 @@ export default function Layout() {
         <div className="border-t border-line px-4 py-3 text-[11px] text-slate-500">
           <div className="flex items-center gap-2">
             <Wrench className="h-3.5 w-3.5" />
-            <span>ReconX {health?.version ?? "0.7.0"} · Phase {health?.phase ?? 7}</span>
+            <span>ReconX {health?.version ?? "0.8.0"} · Phase {health?.phase ?? 8}</span>
           </div>
         </div>
       </aside>
 
-      <div className="ml-64 flex min-h-screen min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-12 items-center justify-between border-b border-line bg-navy-950/85 px-6 backdrop-blur">
-          <div className="flex items-center gap-2 text-[12px] text-slate-500">
-            <Activity className="h-3.5 w-3.5 text-blue-400" />
-            Local reconnaissance workspace
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:ml-64">
+        <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-2 border-b border-line bg-navy-950/85 px-4 backdrop-blur lg:px-6">
+          <div className="flex min-w-0 items-center gap-2 text-[12px] text-slate-500">
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              className="rounded-md p-1.5 text-slate-300 hover:bg-navy-800 hover:text-slate-100 lg:hidden"
+              onClick={() => setMenuOpen(true)}
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <Activity className="hidden h-3.5 w-3.5 shrink-0 text-blue-400 sm:block" />
+            <span className="truncate">Local reconnaissance workspace</span>
           </div>
           <div className="flex items-center gap-2 text-[12px]">
             <span
@@ -174,7 +206,7 @@ export default function Layout() {
             </span>
           </div>
         </header>
-        <main className="flex-1 p-6">
+        <main className="min-w-0 flex-1 p-4 lg:p-6">
           <Outlet />
         </main>
       </div>

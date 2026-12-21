@@ -132,7 +132,7 @@ def test_p6_results_serializers_dashboard_and_graph(client):
     d = client.get("/api/dashboard").json()
     assert d["stats"]["open_ports"] == 6
     assert d["stats"]["related_assets"] == 1  # one distinct asset value (example-dns.net)
-    assert d["phase"] == 7 and d["version"] == "0.7.0"
+    assert d["phase"] == 8 and d["version"] == "0.8.0"
 
     # graph enrichment: ports under IP nodes
     g = client.get(f"/api/scans/{s_ports['id']}/graph").json()

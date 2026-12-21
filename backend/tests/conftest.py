@@ -379,6 +379,7 @@ def offline_phase3(monkeypatch):
 from reconx.modules import web_utils as _web_utils  # noqa: E402
 from reconx.modules.builtin import cdn_detection as _cdn_mod  # noqa: E402
 from reconx.modules.builtin import http_analysis as _http_mod  # noqa: E402
+from reconx.modules.builtin import security_headers as _sec_mod  # noqa: E402
 from reconx.modules.builtin import tech_fingerprint as _tech_mod  # noqa: E402
 from reconx.modules.builtin import waf_detection as _waf_mod  # noqa: E402
 
@@ -390,6 +391,7 @@ REAL_TECH_WHATWEB_SCAN = _tech_mod.whatweb_scan
 REAL_TECH_HTTPX_CLI_SCAN = _tech_mod.httpx_cli_scan
 REAL_WAF_PARSE = _waf_mod.parse_wafw00f_output
 REAL_WAF_WAFW00F_SCAN = _waf_mod.wafw00f_scan
+REAL_SECURITY_HEADERS_PROBE_URL = _sec_mod.probe_url
 
 
 def fake_http_site(host: str) -> dict:
@@ -582,6 +584,36 @@ def _fake_wafw00f_scan(url: str, *, timeout_s: float = 75.0, proxy_url: str | No
             "entries": entries, "error": None}
 
 
+def _fake_security_probe_url(url: str, *, target=None, follow: bool = True,
+                             max_redirects: int = 3, timeout: float = 8.0) -> dict:
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    scheme = (parsed.scheme or "").lower()
+    full = _fake_probe_host(host, target=target)
+    if scheme == "https":
+        side = dict(full["https"])
+        return side
+    if follow:
+        return dict(full["http"])
+    # Direct plain-HTTP response without following redirects (assessment evidence).
+    site = fake_http_site(host)
+    headers = dict(site["http_headers"])
+    redirect = site.get("http_scheme") == "redirect_https"
+    status = 301 if redirect else 200
+    return {
+        "url": url, "final_url": url, "status": status, "error": None,
+        "redirect_chain": [{"url": url, "status": status,
+                            "location": f"https://{host}/" if redirect else None}],
+        "redirect_blocked": None, "headers": headers,
+        "set_cookies": list(site.get("set_cookies") or []),
+        "server": headers.get("server"), "content_type": headers.get("content-type"),
+        "body_bytes": 0, "body_snippet": None,
+        "title": None, "elapsed_ms": 10,
+    }
+
+
 def _fake_cname_lookup(host: str) -> tuple[list[str], str | None]:
     table = {
         "example.com": ["example.com.cdn.cloudflare.net"],
@@ -599,6 +631,7 @@ def offline_phase4(monkeypatch):
     monkeypatch.setattr(_tech_mod, "httpx_cli_scan", _fake_httpx_cli_scan)
     monkeypatch.setattr(_waf_mod, "wafw00f_scan", _fake_wafw00f_scan)
     monkeypatch.setattr(_cdn_mod, "cname_lookup", _fake_cname_lookup)
+    monkeypatch.setattr(_sec_mod, "probe_url", _fake_security_probe_url)
 
 
 # ===================================================================== Phase 5
