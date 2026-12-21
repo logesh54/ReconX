@@ -165,16 +165,15 @@ def test_runner_cdn_pipeline_with_http_and_ip_evidence(client):
     assert scan["status"] == "completed"
     mod = next(m for m in scan["modules"] if m["name"] == "cdn_detection")
     assert mod["status"] == "completed", mod
-    assert mod["counts"] == {"hosts": 5, "detected": 3, "providers": 2,
-                             "not_detected": 2, "evidence": 1, "findings": 3}
-    assert mod["summary"] == ("5 host(s) evaluated; CDN indicators: Akamai (1 host); "
-                              "Cloudflare (2 hosts); 2 without CDN evidence")
-    assert mod["details"]["providers"] == ["Akamai", "Cloudflare"]
+    assert mod["counts"] == {"hosts": 1, "detected": 1, "providers": 1,
+                             "not_detected": 0, "evidence": 1, "findings": 1}
+    assert mod["summary"] == ("1 host(s) evaluated; CDN indicators: Cloudflare (1 host)")
+    assert mod["details"]["providers"] == ["Cloudflare"]
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
+    assert res["subdomains"], "subdomains should still be discovered and stored"
     rows = {r["hostname"]: r for r in res["cdn_detections"]}
-    assert sorted(rows) == ["api.example.com", "dev.example.com", "example.com",
-                            "ghost.example.com", "www.example.com"]
+    assert sorted(rows) == ["example.com"], "CDN must cover the target only"
 
     ex = rows["example.com"]
     assert ex["provider"] == "Cloudflare" and ex["detected"] is True and ex["confidence"] == "confirmed"
@@ -187,37 +186,13 @@ def test_runner_cdn_pipeline_with_http_and_ip_evidence(client):
     assert ex["evidence"]["cname_error"] is None
     assert ex["source"] == "reconx.cdn_detection"
 
-    www = rows["www.example.com"]
-    assert www["provider"] == "Akamai" and www["confidence"] == "confirmed"
-    assert www["cname"] == "www.example.com.akamaiedge.net"
-    assert sorted(www["ips"]) == ["192.0.2.81", "2001:db8::81"]
-    www_cands = {c["provider"]: c for c in www["evidence"]["candidates"]}
-    assert www_cands["Akamai"]["evidence"][0]["type"] == "cname"
-    assert "Google Cloud CDN" in www_cands
-
-    api = rows["api.example.com"]
-    assert api["provider"] == "Cloudflare" and api["confidence"] == "confirmed"
-    assert api["cname"] is None and api["ips"] == ["192.0.2.82"]
-    assert any("cf-ray" in s["signal"] for s in api["evidence"]["header_signals"])
-    assert api["evidence"]["candidates"][0]["evidence"][0]["type"] == "header"
-
-    dev = rows["dev.example.com"]
-    assert dev["detected"] is False and dev["provider"] is None and dev["confidence"] == "not_detected"
-    assert dev["evidence"]["header_checked"] is True and dev["evidence"]["candidates"] == []
-    ghost = rows["ghost.example.com"]
-    assert ghost["detected"] is False and ghost["ips"] == ["203.0.113.250"]
-
     ev = [e for e in res["evidence"] if e["kind"] == "cdn_analysis"]
     assert len(ev) == 1 and ev[0]["source"] == "reconx.cdn_detection"
-    assert len(ev[0]["payload_json"]["hosts"]) == 5
+    assert len(ev[0]["payload_json"]["hosts"]) == 1
     assert "no origin IP is claimed" in ev[0]["payload_json"]["note"]
 
     findings = {f["title"]: f for f in res["findings"] if f["module"] == "cdn_detection"}
-    assert sorted(findings) == [
-        "CDN provider indicator: Akamai (www.example.com)",
-        "CDN provider indicator: Cloudflare (api.example.com)",
-        "CDN provider indicator: Cloudflare (example.com)",
-    ]
+    assert sorted(findings) == ["CDN provider indicator: Cloudflare (example.com)"]
     ex_f = findings["CDN provider indicator: Cloudflare (example.com)"]
     assert ex_f["classification"] == "informational" and ex_f["confidence"] == "high"
     assert ex_f["category"] == "cdn" and ex_f["severity"] == "info"
@@ -225,10 +200,6 @@ def test_runner_cdn_pipeline_with_http_and_ip_evidence(client):
     assert "cname: CNAME → example.com.cdn.cloudflare.net" in ex_f["description"]
     assert "CDN detection is separate from WAF detection" in ex_f["description"]
     assert "origin server IP was not identified" in ex_f["description"]
-
-    # summary evidence current counts
-    assert any(f["title"].endswith("Cloudflare (api.example.com)") and
-               f["classification"] == "informational" for f in findings.values())
 
 
 def test_runner_ownership_only_finding_is_probable_observation(client, monkeypatch):
@@ -240,12 +211,13 @@ def test_runner_ownership_only_finding_is_probable_observation(client, monkeypat
     scan = wait_scan(client, r.json()["id"])
     mod = next(m for m in scan["modules"] if m["name"] == "cdn_detection")
     assert mod["status"] == "completed"
-    # example.com + api/dev/www/ghost subdomains: only IP ownership signals exist
-    #  - example.com: 192.0.2.55 (EXAMPLE-HOSTING), 192.0.2.56 (DIGITALOCEAN-ASN), 2001:db8::55 (GOOGLE-CLOUD) -> Google Cloud CDN
-    #  - www.example.com: 2001:db8::81 (GOOGLE-CLOUD) -> Google Cloud CDN
-    #  - api/dev .82 (WILDCARD-HOST); ghost 203.0.113.250 (WILDCARD-NET)
+    # only example.com (the scan target): CNAME resolves to nothing, http evidence absent,
+    # IP ownership signal on 2001:db8::55 (GOOGLE-CLOUD) -> Google Cloud CDN probable.
+    # Stored subdomains must not add CDN rows or findings.
     res = client.get(f"/api/scans/{scan['id']}/results").json()
+    assert res["subdomains"]
     rows = {r["hostname"]: r for r in res["cdn_detections"]}
+    assert sorted(rows) == ["example.com"]
     ex = rows["example.com"]
     assert ex["provider"] == "Google Cloud CDN" and ex["confidence"] == "probable"
     assert ex["evidence"]["header_checked"] is False
@@ -253,8 +225,8 @@ def test_runner_ownership_only_finding_is_probable_observation(client, monkeypat
     assert "(probable, ownership heuristic)" in f["title"]
     assert f["classification"] == "observation" and f["confidence"] == "medium"
     assert "Only IP ownership/ASN naming matched" in f["description"]
-    assert rows["dev.example.com"]["detected"] is False
-    assert mod["counts"]["detected"] == 2 and mod["counts"]["findings"] == 2
+    assert mod["counts"]["hosts"] == 1 and mod["counts"]["detected"] == 1
+    assert mod["counts"]["findings"] == 1
 
 
 def test_runner_passive_cdn_without_other_data(client):

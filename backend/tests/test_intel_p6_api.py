@@ -75,7 +75,7 @@ def test_intel_related_latest_and_filters(client):
     s1 = run_related_chain(client)
     payload = client.get("/api/intel/related").json()
     items = payload["items"]
-    assert len(items) == 10
+    assert len(items) == 9
     assert all(i["scan_id"] == s1["id"] and i["target"] == "example.com" for i in items)
     assert all(i["scan_created_at"] for i in items)
     by_key = {(i["asset"], i["relationship_type"]): i for i in items}
@@ -84,20 +84,21 @@ def test_intel_related_latest_and_filters(client):
     assert ns["discovery_source"] == "dns_intel,rdap_domain"
     assert ns["evidence"]["hosts"] == ["ns1.example-dns.net", "ns2.example-dns.net"]
     assert by_key[("edge.example-cdn.net", "cname_target")]["evidence"]["hostname"] == "api.example.com"
+    assert ("www.example.com.akamaiedge.net", "cname_target") not in by_key
     assert by_key[("AS64502", "ip_network")]["asset_type"] == "asn"
     assert "evidence_json" not in ns
 
-    assert len(client.get("/api/intel/related", params={"target": "example.com"}).json()["items"]) == 10
+    assert len(client.get("/api/intel/related", params={"target": "example.com"}).json()["items"]) == 9
     assert client.get("/api/intel/related", params={"target": "other.test"}).json()["items"] == []
     one = client.get("/api/intel/related", params={"scan_id": s1["id"]}).json()
-    assert one["scan_id"] == s1["id"] and one["target"] == "example.com" and len(one["items"]) == 10
+    assert one["scan_id"] == s1["id"] and one["target"] == "example.com" and len(one["items"]) == 9
     assert client.get("/api/intel/related", params={"scan_id": 999999}).status_code == 404
     assert len(client.get("/api/intel/related", params={"limit": 3}).json()["items"]) == 3
 
     # a narrower second scan for the same target only refreshes its own relationships
     s2 = create_scan(client, ["dns_intel", "related_assets"])
     items2 = client.get("/api/intel/related").json()["items"]
-    assert len(items2) == 10
+    assert len(items2) == 9
     by_key2 = {(i["asset"], i["relationship_type"]): i for i in items2}
     assert by_key2[("example-dns.net", "nameserver_domain")]["scan_id"] == s2["id"]
     assert by_key2[("example-dns.net", "mail_exchange_domain")]["scan_id"] == s2["id"]
@@ -109,7 +110,7 @@ def test_intel_related_latest_and_filters(client):
     assert s3["status"] == "completed"
     all_items = client.get("/api/intel/related").json()["items"]
     assert len([i for i in all_items if i["target"] == "strong.test"]) == 2
-    assert len([i for i in all_items if i["target"] == "example.com"]) == 10
+    assert len([i for i in all_items if i["target"] == "example.com"]) == 9
 
 
 def test_p6_results_serializers_dashboard_and_graph(client):

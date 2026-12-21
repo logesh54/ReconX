@@ -46,15 +46,16 @@ def test_full_phase4_chain_counts_and_results(client):
                                        "missing_header_hosts": 5, "evidence": 6, "findings": 7}
     assert counts["tech_fingerprint"] == {"hosts": 5, "technologies": 12, "confirmed": 7,
                                           "probable": 5, "evidence": 11, "findings": 2}
-    assert counts["cdn_detection"] == {"hosts": 5, "detected": 3, "providers": 2,
-                                       "not_detected": 2, "evidence": 1, "findings": 3}
-    assert counts["waf_detection"] == {"urls": 3, "detections": 2, "providers": 1,
-                                       "not_detected_urls": 1, "evidence": 3, "findings": 2}
+    assert counts["cdn_detection"] == {"hosts": 1, "detected": 1, "providers": 1,
+                                       "not_detected": 0, "evidence": 1, "findings": 1}
+    assert counts["waf_detection"] == {"urls": 1, "detections": 1, "providers": 1,
+                                       "not_detected_urls": 0, "evidence": 1, "findings": 1}
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
     assert len(res["http_analysis"]) == 5
-    assert len(res["waf_detections"]) == 3
-    assert len(res["cdn_detections"]) == 5
+    assert res["subdomains"], "subdomains are still discovered and stored"
+    assert len(res["waf_detections"]) == 1
+    assert len(res["cdn_detections"]) == 1
     assert len(res["technologies"]) == 12
     assert res["tls_certificates"] == [] and res["email_security"] == [] and res["open_ports"] == []
 
@@ -71,15 +72,15 @@ def test_full_phase4_chain_counts_and_results(client):
     for f in res["findings"]:
         findings_by_mod[f["module"]] = findings_by_mod.get(f["module"], 0) + 1
     assert findings_by_mod == {"subdomain_discovery": 1, "ip_intel": 2, "http_analysis": 7,
-                               "tech_fingerprint": 2, "cdn_detection": 3, "waf_detection": 2}
-    assert len(res["findings"]) == 17
+                               "tech_fingerprint": 2, "cdn_detection": 1, "waf_detection": 1}
+    assert len(res["findings"]) == 14
     assert all(f["classification"] in ("observation", "informational") for f in res["findings"])
 
     d = client.get("/api/dashboard").json()
     assert d["stats"]["total_scans"] == 1
-    assert d["stats"]["waf_providers"] == 1 and d["stats"]["cdn_providers"] == 2
+    assert d["stats"]["waf_providers"] == 1 and d["stats"]["cdn_providers"] == 1
     assert d["stats"]["technologies"] == 8
-    assert d["stats"]["findings"] == 17
+    assert d["stats"]["findings"] == 14
     assert d["stats"]["subdomains"] == 6 and d["stats"]["ip_addresses"] == 7
     assert d["stats"]["live_hosts"] == 4
 
@@ -89,59 +90,50 @@ def test_intel_waf_latest_per_url_and_filters(client):
     r = client.get("/api/intel/waf")
     assert r.status_code == 200
     items = r.json()["items"]
-    assert len(items) == 3
+    assert len(items) == 1
     by_url = {i["url"]: i for i in items}
-    assert set(by_url) == {"https://example.com/", "http://api.example.com/", "https://dev.example.com/"}
+    assert set(by_url) == {"https://example.com/"}
     ex = by_url["https://example.com/"]
     assert ex["scan_id"] == s1["id"] and ex["target"] == "example.com" and ex["scan_created_at"]
     assert ex["provider"] == "Cloudflare" and ex["confidence"] == "confirmed"
-    assert by_url["http://api.example.com/"]["confidence"] == "probable"
-    assert by_url["https://dev.example.com/"]["detected"] is False
-    assert by_url["https://dev.example.com/"]["confidence"] == "not_detected"
 
     assert client.get("/api/intel/waf", params={"target": "nope.test"}).json()["items"] == []
-    assert len(client.get("/api/intel/waf", params={"target": "example.com"}).json()["items"]) == 3
+    assert len(client.get("/api/intel/waf", params={"target": "example.com"}).json()["items"]) == 1
     by_scan = client.get("/api/intel/waf", params={"scan_id": s1["id"]}).json()
-    assert by_scan["scan_id"] == s1["id"] and len(by_scan["items"]) == 3
+    assert by_scan["scan_id"] == s1["id"] and len(by_scan["items"]) == 1
     assert client.get("/api/intel/waf", params={"scan_id": 99999}).status_code == 404
 
-    # second scan re-evaluates only the sample URL -> latest wins for that URL
+    # second scan re-evaluates the target URL -> latest wins
     created = start_scan(client, modules=["waf_detection"], mode="active", authorized=True)
     s2 = wait_scan(client, created["id"])
     r2 = client.get("/api/intel/waf").json()["items"]
-    assert len(r2) == 3
-    by_url2 = {i["url"]: i for i in r2}
-    assert by_url2["https://example.com/"]["scan_id"] == s2["id"]
-    assert by_url2["http://api.example.com/"]["scan_id"] == s1["id"]
-    assert by_url2["https://dev.example.com/"]["scan_id"] == s1["id"]
+    assert len(r2) == 1
+    assert r2[0]["url"] == "https://example.com/" and r2[0]["scan_id"] == s2["id"]
 
 
 def test_intel_cdn_latest_per_hostname_and_filters(client):
     s1 = run_chain(client)
     items = client.get("/api/intel/cdn").json()["items"]
-    assert len(items) == 5
+    assert len(items) == 1
     assert all(i["scan_id"] == s1["id"] and i["target"] == "example.com" for i in items)
     assert all(i["scan_created_at"] for i in items)
     by_host = {i["hostname"]: i for i in items}
+    assert sorted(by_host) == ["example.com"]
     assert by_host["example.com"]["provider"] == "Cloudflare"
-    assert by_host["www.example.com"]["provider"] == "Akamai"
-    assert by_host["api.example.com"]["provider"] == "Cloudflare"
-    assert by_host["dev.example.com"]["detected"] is False
 
     assert client.get("/api/intel/cdn", params={"target": "other.test"}).json()["items"] == []
     one = client.get("/api/intel/cdn", params={"scan_id": s1["id"]}).json()
-    assert one["scan_id"] == s1["id"] and len(one["items"]) == 5
+    assert one["scan_id"] == s1["id"] and len(one["items"]) == 1
     assert client.get("/api/intel/cdn", params={"scan_id": 424242}).status_code == 404
 
-    # passive second scan only evaluates example.com -> its row becomes the latest snapshot
+    # passive second scan re-evaluates the target -> its row becomes the latest snapshot
     created = start_scan(client, modules=["cdn_detection"])
     s2 = wait_scan(client, created["id"])
     items2 = client.get("/api/intel/cdn").json()["items"]
-    assert len(items2) == 5
+    assert len(items2) == 1
     by_host2 = {i["hostname"]: i for i in items2}
     assert by_host2["example.com"]["scan_id"] == s2["id"]
     assert by_host2["example.com"]["provider"] == "Cloudflare"
-    assert by_host2["www.example.com"]["scan_id"] == s1["id"]
     only2 = client.get("/api/intel/cdn", params={"scan_id": s2["id"]}).json()["items"]
     assert [i["hostname"] for i in only2] == ["example.com"]
 

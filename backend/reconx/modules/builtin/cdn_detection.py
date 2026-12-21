@@ -1,6 +1,7 @@
 """CDN detection - CNAME patterns, response headers, IP ownership (Phase 4).
 
-Passive module: relies on DNS CNAME lookups (system resolver), stored IP
+Passive module covering the scan target host only; discovered subdomains are
+not evaluated. It relies on DNS CNAME lookups (system resolver), stored IP
 ownership/ASN intelligence from this scan (`ip_intel` rows) and - when an
 authorized contact phase has already stored `http_probe` evidence for the same
 scan - the observed response headers. No packets are sent to the target.
@@ -26,7 +27,7 @@ import dns.exception
 import dns.resolver
 from sqlalchemy import select
 
-from ...db.models import CdnDetection, Evidence, IpAddress, Subdomain, utcnow
+from ...db.models import CdnDetection, Evidence, IpAddress, utcnow
 from ..base import ModuleContext, ModuleResult, ModuleSpec
 from ..registry import register
 from .. import web_utils as web
@@ -36,7 +37,7 @@ log = logging.getLogger("reconx.modules.cdn_detection")
 SPEC = ModuleSpec(
     name="cdn_detection",
     title="CDN detection",
-    description="CDN provider indicators from DNS CNAME patterns, response headers and IP ownership/ASN intelligence.",
+    description="CDN provider indicators for the scan target host from DNS CNAME patterns, response headers and IP ownership/ASN intelligence.",
     activity="passive",
     phase=4,
     order=65,
@@ -44,7 +45,6 @@ SPEC = ModuleSpec(
 )
 
 DNS_LIFETIME_S = 3.0
-MAX_CDN_HOSTS = 20
 
 # provider -> cname suffixes, dedicated header keys, server tokens, org/ASN tokens
 CDN_PROVIDERS: tuple[dict[str, Any], ...] = (
@@ -198,23 +198,22 @@ def _ip_rows_for_scan(db, scan_id: int) -> list[IpAddress]:
 
 
 def _collect_hosts(ctx) -> tuple[list[str], dict[str, list[str]], dict[str, list[IpAddress]]]:
-    """Return (hosts, host->ips, host->ip rows) for the scan."""
-    hosts: list[str] = []
-    host_ips: dict[str, list[str]] = {}
-    host_rows: dict[str, list[IpAddress]] = {}
+    """Return target-only (hosts, host->ips, host->ip rows) for the scan.
+
+    Only the scan target is evaluated; discovered subdomains are not included.
+    """
     ip_rows = _ip_rows_for_scan(ctx.db, ctx.scan_id)
     by_ip = {r.ip: r for r in ip_rows}
-
     target = ctx.target
-    if target.kind in ("ipv4", "ipv6"):
-        ip = target.value
-        hosts.append(ip)
-        host_ips[ip] = [ip]
-        host_rows[ip] = [by_ip[ip]] if ip in by_ip else []
-        return hosts, host_ips, host_rows
+    host = target.value
+    host_ips: dict[str, list[str]] = {}
+    host_rows: dict[str, list[IpAddress]] = {}
 
-    apex = target.value
-    hosts.append(apex)
+    if target.kind in ("ipv4", "ipv6"):
+        host_ips[host] = [host]
+        host_rows[host] = [by_ip[host]] if host in by_ip else []
+        return [host], host_ips, host_rows
+
     apex_ips: list[str] = []
     apex_rows: list[IpAddress] = []
     for r in ip_rows:
@@ -222,22 +221,9 @@ def _collect_hosts(ctx) -> tuple[list[str], dict[str, list[str]], dict[str, list
         if raw.get("origin") == "dns":
             apex_ips.append(r.ip)
             apex_rows.append(r)
-    host_ips[apex] = apex_ips
-    host_rows[apex] = apex_rows
-
-    sub_rows = ctx.db.scalars(select(Subdomain).where(Subdomain.scan_id == ctx.scan_id)).all()
-    subs = [s for s in sub_rows if s.dns_status == "resolved" and (s.ip_addresses_json or [])]
-    subs.sort(key=lambda s: (bool(s.is_wildcard), s.hostname))
-    for s in subs:
-        if s.hostname in host_ips:
-            continue
-        ips = [str(ip) for ip in (s.ip_addresses_json or [])]
-        hosts.append(s.hostname)
-        host_ips[s.hostname] = ips
-        host_rows[s.hostname] = [by_ip[ip] for ip in ips if ip in by_ip]
-        if len(hosts) >= MAX_CDN_HOSTS:
-            break
-    return hosts[:MAX_CDN_HOSTS], host_ips, host_rows
+    host_ips[host] = apex_ips
+    host_rows[host] = apex_rows
+    return [host], host_ips, host_rows
 
 
 def analyze_host(host: str, cnames: list[str], headers: dict[str, str] | None,

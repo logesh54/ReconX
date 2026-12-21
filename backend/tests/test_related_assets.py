@@ -76,17 +76,17 @@ def test_related_assets_passive_chain(client):
     assert scan["status"] == "completed", scan
     mod = next(m for m in scan["modules"] if m["name"] == "related_assets")
     assert mod["status"] == "completed", mod
-    assert mod["counts"] == {"assets": 10, "nameserver_domains": 1, "mail_domains": 1,
-                             "cname_targets": 3, "certificate_names": 0, "asns": 5,
+    assert mod["counts"] == {"assets": 9, "nameserver_domains": 1, "mail_domains": 1,
+                             "cname_targets": 2, "certificate_names": 0, "asns": 5,
                              "truncated": 0, "evidence": 1, "findings": 1}
-    assert mod["summary"] == ("example.com: 10 related asset(s) — 1 nameserver domain(s); "
-                              "1 mail domain(s); 3 CNAME target(s); 5 ASN(s); 1 finding(s)")
+    assert mod["summary"] == ("example.com: 9 related asset(s) — 1 nameserver domain(s); "
+                              "1 mail domain(s); 2 CNAME target(s); 5 ASN(s); 1 finding(s)")
     assert mod["details"]["breakdown"] == {"nameserver_domain": 1, "mail_exchange_domain": 1,
-                                            "cname_target": 3, "ip_network": 5}
+                                            "cname_target": 2, "ip_network": 5}
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
     rows = res["related_assets"]
-    assert len(rows) == 10
+    assert len(rows) == 9
     by_key = {(r["asset"], r["relationship_type"]): r for r in rows}
     ns = by_key[("example-dns.net", "nameserver_domain")]
     assert ns["asset_type"] == "domain" and ns["confidence"] == "medium"
@@ -98,8 +98,8 @@ def test_related_assets_passive_chain(client):
     cdn_cname = by_key[("example.com.cdn.cloudflare.net", "cname_target")]
     assert cdn_cname["discovery_source"] == "cdn_detection" and cdn_cname["confidence"] == "high"
     assert cdn_cname["evidence"]["hostname"] == "example.com" and cdn_cname["evidence"]["provider"] == "Cloudflare"
-    assert ("www.example.com.akamaiedge.net", "cname_target") in by_key
     sd_cname = by_key[("edge.example-cdn.net", "cname_target")]
+    assert ("www.example.com.akamaiedge.net", "cname_target") not in by_key
     assert sd_cname["discovery_source"] == "subdomain_discovery"
     assert sd_cname["evidence"]["hostname"] == "api.example.com"
     for asn in ("AS64500", "AS64501", "AS64502", "AS64503", "AS64504"):
@@ -111,14 +111,14 @@ def test_related_assets_passive_chain(client):
     assert "Example Hosting" in (by_key[("AS64500", "ip_network")]["evidence"]["as_name"] or "")
 
     ev = next(e for e in res["evidence"] if e["kind"] == "related_assets_analysis")
-    assert len(ev["payload_json"]["assets"]) == 10
+    assert len(ev["payload_json"]["assets"]) == 9
     assert "cdn_detection" in ev["payload_json"]["sources"] and "rdap_domain" in ev["payload_json"]["sources"]
     assert "no new network requests" in ev["payload_json"]["note"].lower() or "No new network requests" in ev["payload_json"]["note"]
 
     findings = [f for f in res["findings"] if f["module"] == "related_assets"]
     assert len(findings) == 1
     f = findings[0]
-    assert f["title"] == "Related infrastructure assets identified for example.com (10)"
+    assert f["title"] == "Related infrastructure assets identified for example.com (9)"
     assert f["severity"] == "info" and f["classification"] == "informational"
     assert f["category"] == "related" and f["evidence_id"] == ev["id"]
     assert "example-dns.net [nameserver_domain, medium]" in f["description"]

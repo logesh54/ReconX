@@ -155,78 +155,64 @@ def test_runner_waf_detection_pipeline(client):
     assert scan["status"] == "completed"
     mod = next(m for m in scan["modules"] if m["name"] == "waf_detection")
     assert mod["status"] == "completed", mod
-    assert mod["counts"] == {"urls": 3, "detections": 2, "providers": 1,
-                             "not_detected_urls": 1, "evidence": 3, "findings": 2}
-    assert mod["summary"] == "3 URL(s) tested; WAF detected: Cloudflare (2 URLs); 1 without detection"
+    assert mod["counts"] == {"urls": 1, "detections": 1, "providers": 1,
+                             "not_detected_urls": 0, "evidence": 1, "findings": 1}
+    assert mod["summary"] == "1 URL(s) tested; WAF detected: Cloudflare (1 URL)"
     assert mod["details"]["providers"] == ["Cloudflare"]
     assert mod["details"]["wafw00f_installed"] is True
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
+    assert res["subdomains"], "subdomains should still be discovered and stored"
     rows = res["waf_detections"]
-    assert len(rows) == 3
+    assert len(rows) == 1
     by_url = {r["url"]: r for r in rows}
+    assert list(by_url) == ["https://example.com/"], "WAF must cover the target only"
     ex = by_url["https://example.com/"]
     assert ex["provider"] == "Cloudflare" and ex["detected"] is True
     assert ex["confidence"] == "confirmed" and ex["detection_method"] == "wafw00f"
     assert ex["source"] == "wafw00f"
     assert ex["evidence"]["wafw00f"][0]["firewall"] == "Cloudflare"
     assert ex["evidence"]["wafw00f"][0]["manufacturer"] == "Cloudflare Inc."
-    api = by_url["http://api.example.com/"]
-    assert api["provider"] == "Cloudflare" and api["detected"] is True
-    assert api["confidence"] == "probable" and api["detection_method"] == "header_heuristic"
-    assert any("cf-ray" in s for s in api["evidence"]["header_signals"])
-    dev = by_url["https://dev.example.com/"]
-    assert dev["detected"] is False and dev["provider"] is None
-    assert dev["confidence"] == "not_detected" and dev["detection_method"] == "wafw00f"
-    assert dev["evidence"]["wafw00f"]["entries"] == []
 
     ev = res["evidence"]
     waf_ev = [e for e in ev if e["kind"] == "waf_scan"]
-    assert len(waf_ev) == 3
-    ex_ev = next(e for e in waf_ev if e["payload_json"]["url"] == "https://example.com/")
+    assert len(waf_ev) == 1
+    ex_ev = waf_ev[0]
+    assert ex_ev["payload_json"]["url"] == "https://example.com/"
     assert ex_ev["payload_json"]["detections"] == [
         {"provider": "Cloudflare", "confidence": "confirmed", "methods": ["wafw00f"]}]
     assert ex_ev["payload_json"]["not_detected"] is False
-    api_ev = next(e for e in waf_ev if e["payload_json"]["url"] == "http://api.example.com/")
-    assert api_ev["payload_json"]["header_signals"][0]["provider"] == "Cloudflare"
     assert "WAF detection for https://example.com/: Cloudflare (confirmed)" in ex_ev["note"]
-    dev_ev = next(e for e in waf_ev if e["payload_json"]["url"] == "https://dev.example.com/")
-    assert dev_ev["payload_json"]["not_detected"] is True
 
     findings = {f["title"]: f for f in res["findings"] if f["module"] == "waf_detection"}
-    assert sorted(findings) == ["WAF detected: Cloudflare (api.example.com)",
-                                "WAF detected: Cloudflare (example.com)"]
+    assert sorted(findings) == ["WAF detected: Cloudflare (example.com)"]
     ex_f = findings["WAF detected: Cloudflare (example.com)"]
     assert ex_f["classification"] == "informational" and ex_f["confidence"] == "high"
     assert ex_f["category"] == "waf" and ex_f["severity"] == "info"
     assert ex_f["evidence_id"] == ex_ev["id"]
     assert "wafw00f reported this firewall by signature." in ex_f["description"]
     assert "distinct from CDN detection" in ex_f["description"]
-    api_f = findings["WAF detected: Cloudflare (api.example.com)"]
-    assert api_f["classification"] == "observation" and api_f["confidence"] == "medium"
-    assert "Response header indicator(s): header cf-ray" in api_f["description"]
 
 
 def test_runner_wafw00f_missing_uses_headers_only(client, monkeypatch):
     monkeypatch.setattr(waf, "wafw00f_scan",
                         lambda url, **kw: {"tool": "wafw00f", "url": url, "installed": False,
                                            "ok": False, "entries": [], "error": "not installed"})
-    created = post_active_scan(client, ["subdomain_discovery", "ip_intel", "http_analysis", "waf_detection"])
+    created = post_active_scan(client, ["http_analysis", "waf_detection"], target="api.example.com")
     scan = wait_scan(client, created["id"])
     mod = next(m for m in scan["modules"] if m["name"] == "waf_detection")
     assert mod["status"] == "completed"
-    assert mod["counts"]["detections"] == 1 and mod["counts"]["not_detected_urls"] == 2
+    assert mod["counts"] == {"urls": 1, "detections": 1, "providers": 1,
+                             "not_detected_urls": 0, "evidence": 1, "findings": 1}
     assert mod["details"]["wafw00f_installed"] is False
-    assert mod["summary"] == "3 URL(s) tested; WAF detected: Cloudflare (1 URL); 2 without detection"
+    assert mod["summary"] == "1 URL(s) tested; WAF detected: Cloudflare (1 URL)"
     res = client.get(f"/api/scans/{scan['id']}/results").json()
     rows = {r["url"]: r for r in res["waf_detections"]}
+    assert list(rows) == ["http://api.example.com/"]
     api = rows["http://api.example.com/"]
     assert api["provider"] == "Cloudflare" and api["confidence"] == "probable"
     assert api["detection_method"] == "header_heuristic"
-    dev = rows["https://dev.example.com/"]
-    assert dev["confidence"] == "not_detected" and dev["detection_method"] is None
-    assert dev["source"] is None
-    assert dev["evidence"]["wafw00f"]["installed"] is False
+    assert any("cf-ray" in s for s in api["evidence"]["header_signals"])
 
 
 def test_runner_no_waf_at_all_summary(client, monkeypatch):

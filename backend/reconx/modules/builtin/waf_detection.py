@@ -1,9 +1,9 @@
 """WAF detection - wafw00f CLI + response-header heuristics (Phase 4).
 
-Contact module (authorized active mode). For the target host and up to two
-in-scope live subdomains the module runs `wafw00f` when installed
-(`--no-colors -o - -f json <url>`) and cross-checks provider-specific response
-headers from the same scan's HTTP evidence.
+Contact module (authorized active mode). Only the scan target host is tested;
+discovered subdomains are not included. The module runs `wafw00f` when
+installed (`--no-colors -o - -f json <url>`) and cross-checks provider-specific
+response headers from the same scan's HTTP evidence.
 
 Confidence model:
   * `confirmed` - wafw00f reported the firewall, or a provider-specific response
@@ -35,7 +35,7 @@ log = logging.getLogger("reconx.modules.waf_detection")
 SPEC = ModuleSpec(
     name="waf_detection",
     title="WAF detection",
-    description="Web application firewall fingerprinting via wafw00f and provider-specific response headers, with evidence and confidence.",
+    description="Web application firewall fingerprinting of the scan target host via wafw00f and provider-specific response headers, with evidence and confidence.",
     activity="contact",
     phase=4,
     order=70,
@@ -43,7 +43,6 @@ SPEC = ModuleSpec(
 )
 
 WAFW00F_TIMEOUT_S = 75.0
-MAX_WAF_HOSTS = 3
 
 # canonical provider -> lowercase keyword aliases (from wafw00f and headers)
 PROVIDER_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -235,7 +234,8 @@ def run(ctx: ModuleContext) -> ModuleResult:
 
     started = time.monotonic()
     probe_map = _http_probe_map(ctx.db, ctx.scan_id)
-    hosts = web.collect_web_hosts(ctx)[:MAX_WAF_HOSTS]
+    # WAF results cover the scan target host only - never discovered subdomains.
+    hosts = [ctx.target.value]
     now = utcnow()
     evidence_count = 0
     findings = 0
