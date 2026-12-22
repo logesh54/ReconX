@@ -7,19 +7,20 @@ from sqlalchemy.orm import Session
 
 from ...core.audit import audit
 from ...core.settings import SettingsError, set_settings, settings_view
-from ..deps import get_db
+from ..deps import get_db, get_superadmin, peer_of
 from ..schemas import SettingsUpdate
 
 router = APIRouter(tags=["settings"])
 
 
 @router.get("/settings")
-def get_settings_route(db: Session = Depends(get_db)) -> dict:
+def get_settings_route(auth=Depends(get_superadmin), db: Session = Depends(get_db)) -> dict:
     return {"items": settings_view(db)}
 
 
 @router.put("/settings")
-def put_settings(payload: SettingsUpdate, request: Request, db: Session = Depends(get_db)) -> dict:
+def put_settings(payload: SettingsUpdate, request: Request, auth=Depends(get_superadmin),
+                 db: Session = Depends(get_db)) -> dict:
     try:
         coerced = set_settings(db, payload.updates)
     except SettingsError as exc:
@@ -28,11 +29,11 @@ def put_settings(payload: SettingsUpdate, request: Request, db: Session = Depend
             detail={"code": "invalid_setting", "message": exc.message, "key": exc.key},
         ) from None
     # Never audit secret values - only which keys changed.
-    audit(
-        db, "settings.update", actor="web", object_type="setting",
+    from ...core.auth import record_audit
+    record_audit(
+        db, "settings.update", actor=auth.username, user_id=auth.id, object_type="setting",
         object_id=",".join(sorted(coerced)),
-        detail={"keys": sorted(coerced)},
-        client=request.client.host if request.client else None,
+        detail={"keys": sorted(coerced)}, peer=peer_of(request), outcome="success",
     )
     db.commit()
     return {"items": settings_view(db), "updated": sorted(coerced)}

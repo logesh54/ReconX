@@ -13,8 +13,8 @@ from reconx.db.models import ALL_TABLES, AuditLog, Scan, Target
 from reconx.paths import backups_dir, db_path
 
 
-def test_head_revision_is_0002():
-    assert head_revision() == "0002"
+def test_head_revision_is_0003():
+    assert head_revision() == "0003"
 
 
 def test_fresh_migration_creates_all_tables(app_env):
@@ -22,23 +22,23 @@ def test_fresh_migration_creates_all_tables(app_env):
     assert db_path().exists() is False
     res = upgrade()
     assert res["from"] is None
-    assert res["to"] == "0002"
-    assert res["head"] == "0002"
+    assert res["to"] == "0003"
+    assert res["head"] == "0003"
     assert res["backup"] is None  # nothing existed before, nothing to back up
     assert db_path().exists()
 
     rep = schema_report()
-    assert rep["revision"] == "0002"
+    assert rep["revision"] == "0003"
     for table in ALL_TABLES:
         assert table in rep["tables"], f"missing table {table}"
     assert "alembic_version" in rep["tables"]
-    assert len(ALL_TABLES) == 22
+    assert len(ALL_TABLES) == 30
 
 
 def test_migration_is_idempotent(app_env):
     upgrade()
     res = upgrade()
-    assert res["from"] == "0002" and res["to"] == "0002"
+    assert res["from"] == "0003" and res["to"] == "0003"
     assert res["backup"] is None  # already at head -> no backup needed
 
 
@@ -59,7 +59,7 @@ def test_backup_and_list(app_env):
     con = sqlite3.connect(dest)
     try:
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002"
+        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0003"
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert set(ALL_TABLES) <= tables
     finally:
@@ -131,7 +131,7 @@ def test_restore_rolls_back_to_backup_and_keeps_safety_copy(app_env):
         sf = make_session_factory(engine)
         with sf() as db:
             assert db.scalar(select(AuditLog).where(AuditLog.action == "after.snapshot")) is None
-            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+            assert db.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
     finally:
         engine.dispose()
 
@@ -145,7 +145,7 @@ def test_restore_rejects_missing_or_invalid_file(app_env):
     with pytest.raises(BackupError):
         restore_database(junk)
     # live DB untouched
-    assert current_revision() == "0002"
+    assert current_revision() == "0003"
 
 
 def test_models_can_store_scan_rows(app_env):
@@ -156,11 +156,19 @@ def test_models_can_store_scan_rows(app_env):
     try:
         sf = make_session_factory(engine)
         with sf() as db:
-            t = Target(kind="domain", value="example.com")
+            from reconx.db.models import Client, Project, User
+            user = db.scalar(select(User).where(User.username == "legacy-import"))
+            client = db.scalar(select(Client).where(Client.slug == "legacy-unassigned"))
+            project = db.scalar(select(Project).where(Project.slug == "legacy-unassigned"))
+            assert user and client and project
+            t = Target(kind="domain", value="example.com", client_id=client.id,
+                       project_id=project.id)
             db.add(t)
             db.flush()
             s = Scan(target_id=t.id, target_value="example.com", target_kind="domain",
-                     profile="quick_recon", mode="passive", status="queued")
+                     profile="quick_recon", mode="passive", status="queued",
+                     client_id=client.id, project_id=project.id,
+                     created_by_user_id=user.id)
             db.add(s)
             db.commit()
             assert s.id is not None and s.created_at is not None

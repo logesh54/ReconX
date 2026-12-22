@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -35,12 +36,22 @@ log = logging.getLogger("reconx.orchestrator")
 scan_log = logging.getLogger("reconx.scan")
 
 
+@dataclass(frozen=True)
+class ScanJobContext:
+    """Immutable tenant/user context carried by a background scan job."""
+    scan_id: int
+    client_id: int
+    project_id: int
+    initiated_by_user_id: int
+
+
 class Orchestrator:
     def __init__(self, session_factory: sessionmaker, max_concurrency: int = 2) -> None:
         self._sf = session_factory
         self._max = max(1, min(int(max_concurrency or 1), 16))
         self._sem: asyncio.Semaphore | None = None
         self._tasks: dict[int, asyncio.Task] = {}
+        self._jobs: dict[int, ScanJobContext] = {}
         self._stopping = False
         self.started_at: float | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -86,34 +97,74 @@ class Orchestrator:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+        self._jobs.clear()
 
     # ------------------------------------------------------------------ public API
-    def submit(self, scan_id: int) -> None:
-        """Schedule a scan. Safe to call from any thread (sync endpoints run in a threadpool)."""
+    def submit(self, job: ScanJobContext | int) -> None:
+        """Schedule a scan carrying an immutable tenant/user context.
+
+        The API always constructs ScanJobContext from the authenticated request and
+        persisted scan row. Passing an int is retained for internal/backward tests
+        and resolves the context once from the database (never from request headers).
+        """
         if self._stopping:
             raise RuntimeError("Orchestrator is shutting down")
+        if not isinstance(job, ScanJobContext):
+            with self._sf() as db:
+                s = db.get(Scan, int(job))
+                if s is None:
+                    raise RuntimeError(f"Scan {job} not found")
+                job = ScanJobContext(scan_id=s.id, client_id=s.client_id,
+                                     project_id=s.project_id,
+                                     initiated_by_user_id=s.created_by_user_id)
+        if not job.client_id or not job.project_id or not job.initiated_by_user_id:
+            raise RuntimeError("Scan job is missing immutable tenant/user context")
         loop = self._loop
         if loop is None or loop.is_closed():
             raise RuntimeError("Orchestrator is not running")
-        loop.call_soon_threadsafe(self._spawn_task, scan_id)
+        self._jobs[job.scan_id] = job
+        loop.call_soon_threadsafe(self._spawn_task, job)
 
-    def _spawn_task(self, scan_id: int) -> None:
+    def _verify_job(self, job: ScanJobContext) -> bool:
+        with self._sf() as db:
+            s = db.get(Scan, job.scan_id)
+            if s is None:
+                return False
+            return (s.client_id == job.client_id and s.project_id == job.project_id
+                    and s.created_by_user_id == job.initiated_by_user_id)
+
+    def _job_for(self, scan_id: int) -> ScanJobContext | None:
+        job = self._jobs.get(scan_id)
+        if job is not None:
+            return job
+        with self._sf() as db:
+            s = db.get(Scan, scan_id)
+            if s is None:
+                return None
+            return ScanJobContext(scan_id=s.id, client_id=s.client_id,
+                                  project_id=s.project_id,
+                                  initiated_by_user_id=s.created_by_user_id)
+
+    def _spawn_task(self, job: ScanJobContext) -> None:
         if self._stopping:
             return
         if self._sem is None:  # safety when submit happens before startup
             self._sem = asyncio.Semaphore(self._max)
         task = asyncio.get_running_loop().create_task(
-            self._run_guarded(scan_id), name=f"reconx-scan-{scan_id}"
+            self._run_guarded(job), name=f"reconx-scan-{job.scan_id}"
         )
-        self._tasks[scan_id] = task
-        task.add_done_callback(lambda _t, sid=scan_id: self._tasks.pop(sid, None))
+        self._tasks[job.scan_id] = task
+        task.add_done_callback(lambda _t, sid=job.scan_id: self._tasks.pop(sid, None))
 
-    def request_cancel(self, scan_id: int) -> str | None:
-        """Request cancellation. Returns the scan status after the request (None: unknown)."""
+    def request_cancel(self, scan_id: int, *, client_id: int | None = None,
+                       project_id: int | None = None) -> str | None:
+        """Request cancellation only for the expected tenant context when supplied."""
         task_to_cancel: asyncio.Task | None = None
         with self._sf() as db:
             s = db.get(Scan, scan_id)
             if s is None:
+                return None
+            if client_id is not None and (s.client_id != int(client_id) or s.project_id != int(project_id or 0)):
                 return None
             if s.status in ("completed", "failed", "cancelled"):
                 return s.status
@@ -153,11 +204,12 @@ class Orchestrator:
         return sum(1 for t in self._tasks.values() if not t.done())
 
     # ------------------------------------------------------------------ internals
-    async def _run_guarded(self, scan_id: int) -> None:
+    async def _run_guarded(self, job: ScanJobContext) -> None:
         assert self._sem is not None
+        scan_id = job.scan_id
         try:
             async with self._sem:
-                await self._execute(scan_id)
+                await self._execute(job)
         except asyncio.CancelledError:
             self._mark_scan_cancelled(scan_id)
             raise
@@ -165,16 +217,26 @@ class Orchestrator:
             log.exception("Scan %s crashed", scan_id)
             with self._sf() as db:
                 s = db.get(Scan, scan_id)
-                if s is not None and s.status in ("queued", "running"):
+                if (s is not None and s.client_id == job.client_id
+                        and s.project_id == job.project_id
+                        and s.status in ("queued", "running")):
                     s.status = "failed"
                     s.error = f"{type(exc).__name__}: {exc}"
                     s.finished_at = utcnow()
                     db.commit()
 
-    async def _execute(self, scan_id: int) -> None:
+    async def _execute(self, job: ScanJobContext) -> None:
+        scan_id = job.scan_id
+        if not self._verify_job(job):
+            log.error("Refusing scan %s: immutable job ownership no longer matches database", scan_id)
+            return
         with self._sf() as db:
             scan = db.get(Scan, scan_id)
             if scan is None or scan.status not in ("queued", "running"):
+                return
+            if (scan.client_id != job.client_id or scan.project_id != job.project_id
+                    or scan.created_by_user_id != job.initiated_by_user_id):
+                log.error("Refusing scan %s: tenant/user context mismatch", scan_id)
                 return
             scan.status = "running"
             scan.started_at = scan.started_at or utcnow()
@@ -186,7 +248,9 @@ class Orchestrator:
                 (m.id, m.name)
                 for m in db.scalars(
                     select(ScanModule)
-                    .where(ScanModule.scan_id == scan_id)
+                    .where(ScanModule.scan_id == scan_id,
+                           ScanModule.client_id == job.client_id,
+                           ScanModule.project_id == job.project_id)
                     .order_by(ScanModule.order_index, ScanModule.id)
                 )
             ]
@@ -194,9 +258,13 @@ class Orchestrator:
         completed = 0
         failed = 0
         for module_id, name in modules:
+            if not self._verify_job(job):
+                log.error("Stopping scan %s: immutable job ownership changed mid-run", scan_id)
+                self._finalize(job, "failed", error="Tenant ownership verification failed")
+                return
             if self._is_cancel_requested(scan_id):
                 self._mark_remaining(scan_id, message="Scan cancelled by user")
-                self._finalize(scan_id, "cancelled", error="Cancelled by user")
+                self._finalize(job, "cancelled", error="Cancelled by user")
                 return
 
             spec = registry.get_spec(name)
@@ -214,7 +282,7 @@ class Orchestrator:
             try:
                 result = await asyncio.wait_for(
                     asyncio.to_thread(
-                        self._run_in_thread, scan_id, name, target, mode, profile,
+                        self._run_in_thread, job, name, target, mode, profile,
                         authorized, settings,
                     ),
                     timeout=timeout,
@@ -249,17 +317,17 @@ class Orchestrator:
 
         if self._is_cancel_requested(scan_id):
             self._mark_remaining(scan_id, message="Scan cancelled by user")
-            self._finalize(scan_id, "cancelled", error="Cancelled by user")
+            self._finalize(job, "cancelled", error="Cancelled by user")
             return
 
         if completed == 0 and failed > 0:
-            self._finalize(scan_id, "failed", error="All modules failed")
+            self._finalize(job, "failed", error="All modules failed")
         else:
-            self._finalize(scan_id, "completed")
+            self._finalize(job, "completed")
 
     def _run_in_thread(
         self,
-        scan_id: int,
+        job: ScanJobContext,
         name: str,
         target: TargetInfo,
         mode: str,
@@ -274,7 +342,10 @@ class Orchestrator:
         db = self._sf()
         try:
             ctx = ModuleContext(
-                scan_id=scan_id,
+                scan_id=job.scan_id,
+                client_id=job.client_id,
+                project_id=job.project_id,
+                initiated_by_user_id=job.initiated_by_user_id,
                 module_name=name,
                 target=target,
                 mode=mode,
@@ -358,10 +429,16 @@ class Orchestrator:
                 m.finished_at = now
             db.commit()
 
-    def _finalize(self, scan_id: int, status: str, error: str | None = None) -> None:
+    def _finalize(self, job: ScanJobContext | int, status: str, error: str | None = None) -> None:
+        job_ctx = self._job_for(job.scan_id) if isinstance(job, ScanJobContext) else self._job_for(int(job))
+        scan_id = job.scan_id if isinstance(job, ScanJobContext) else int(job)
         with self._sf() as db:
             s = db.get(Scan, scan_id)
             if s is None:
+                return
+            if isinstance(job, ScanJobContext) and (
+                    s.client_id != job.client_id or s.project_id != job.project_id
+                    or s.created_by_user_id != job.initiated_by_user_id):
                 return
             if s.status in ("completed", "failed", "cancelled"):
                 return
@@ -374,8 +451,9 @@ class Orchestrator:
 
     def _mark_scan_cancelled(self, scan_id: int) -> None:
         try:
+            job = self._job_for(scan_id)
             self._mark_remaining(scan_id, message="Cancelled")
-            self._finalize(scan_id, "cancelled", error="Cancelled")
+            self._finalize(job if job is not None else scan_id, "cancelled", error="Cancelled")
         except Exception:  # pragma: no cover - best effort on shutdown
             log.exception("Failed to mark scan %s cancelled", scan_id)
 

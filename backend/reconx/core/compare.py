@@ -293,6 +293,8 @@ def compare_scans(db: Session, base_id: int, other_id: int) -> dict[str, Any]:
         raise CompareError("not_found", f"Scan {base_id} not found.", 404)
     if other is None:
         raise CompareError("not_found", f"Scan {other_id} not found.", 404)
+    if base.client_id != other.client_id or base.project_id != other.project_id:
+        raise CompareError("not_found", f"Scan {other_id} not found.", 404)
     if base.target_value.lower() != other.target_value.lower():
         raise CompareError("different_target",
                            f"Scans target different values ({base.target_value} vs {other.target_value}); "

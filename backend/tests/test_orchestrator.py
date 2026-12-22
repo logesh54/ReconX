@@ -195,21 +195,26 @@ def test_cancel_running_scan(client):
 
 def test_cancel_queued_scan_marks_modules_cancelled(app):
     from fastapi.testclient import TestClient
+    from sqlalchemy import select
 
-    from reconx.db.models import Scan, ScanModule, Target
+    from reconx.db.models import Client, Project, Scan, ScanModule, Target, User
 
     with TestClient(app) as c:
         sf = app.state.session_factory
         with sf() as db:
-            target = Target(kind="domain", value="queued.example")
+            lc = db.scalar(select(Client).where(Client.slug == "legacy-unassigned"))
+            lp = db.scalar(select(Project).where(Project.client_id == lc.id, Project.slug == "legacy-unassigned"))
+            lu = db.scalar(select(User).where(User.username == "legacy-import"))
+            target = Target(kind="domain", value="queued.example", client_id=lc.id, project_id=lp.id)
             db.add(target)
             db.flush()
             scan = Scan(target_id=target.id, target_value="queued.example", target_kind="domain",
-                        profile="quick_recon", mode="passive", status="queued")
+                        profile="quick_recon", mode="passive", status="queued",
+                        client_id=lc.id, project_id=lp.id, created_by_user_id=lu.id)
             db.add(scan)
             db.flush()
             db.add(ScanModule(scan_id=scan.id, name="scope_check", title="scope", activity="passive",
-                              order_index=0, status="pending"))
+                              order_index=0, status="pending", client_id=lc.id, project_id=lp.id))
             db.commit()
             scan_id = scan.id
 
@@ -230,32 +235,44 @@ def test_cancel_queued_scan_marks_modules_cancelled(app):
 def test_startup_reconciles_interrupted_scans(app, app_env):
     from fastapi.testclient import TestClient
 
+    from conftest import _seed_test_auth
     from reconx.db.base import make_engine, make_session_factory
     from reconx.db.migrate import upgrade
-    from reconx.db.models import Scan, ScanModule, Target, utcnow
+    from reconx.db.models import Client, Project, Scan, ScanModule, Target, User, utcnow
+    from sqlalchemy import select
 
     upgrade()  # DB exists before the app starts
     engine = make_engine()
     sf = make_session_factory(engine)
     with sf() as db:
-        t = Target(kind="domain", value="stale.example")
+        lc = db.scalar(select(Client).where(Client.slug == "legacy-unassigned"))
+        lp = db.scalar(select(Project).where(Project.client_id == lc.id, Project.slug == "legacy-unassigned"))
+        lu = db.scalar(select(User).where(User.username == "legacy-import"))
+        t = Target(kind="domain", value="stale.example", client_id=lc.id, project_id=lp.id)
         db.add(t)
         db.flush()
         s_queued = Scan(target_id=t.id, target_value="stale.example", target_kind="domain",
-                        profile="quick_recon", mode="passive", status="queued")
+                        profile="quick_recon", mode="passive", status="queued",
+                        client_id=lc.id, project_id=lp.id, created_by_user_id=lu.id)
         s_running = Scan(target_id=t.id, target_value="stale.example", target_kind="domain",
-                         profile="quick_recon", mode="passive", status="running", started_at=utcnow())
+                         profile="quick_recon", mode="passive", status="running", started_at=utcnow(),
+                         client_id=lc.id, project_id=lp.id, created_by_user_id=lu.id)
         db.add_all([s_queued, s_running])
         db.flush()
         db.add(ScanModule(scan_id=s_queued.id, name="scope_check", title="scope", activity="passive",
-                          order_index=0, status="pending"))
+                          order_index=0, status="pending", client_id=lc.id, project_id=lp.id))
         db.add(ScanModule(scan_id=s_running.id, name="scope_check", title="scope", activity="passive",
-                          order_index=0, status="running"))
+                          order_index=0, status="running", client_id=lc.id, project_id=lp.id))
         db.commit()
         ids = (s_queued.id, s_running.id)
     engine.dispose()
 
     with TestClient(app) as c:
+        info = _seed_test_auth(app)
+        c.cookies.set(info["cookie_name"], info["cookie"])
+        c.headers.update({info["csrf_header"]: info["csrf"],
+                          "X-Client-Id": str(info["client_id"]),
+                          "X-Project-Id": str(info["project_id"])})
         q = c.get(f"/api/scans/{ids[0]}").json()
         r = c.get(f"/api/scans/{ids[1]}").json()
     assert q["status"] == "failed" and q["error"] == "Interrupted by server restart"
@@ -296,6 +313,12 @@ def test_max_concurrent_scans_is_respected(app):
 
     with temp_module("_gate", gate):
         with TestClient(app) as c:
+            from conftest import _seed_test_auth
+            info = _seed_test_auth(app)
+            c.cookies.set(info["cookie_name"], info["cookie"])
+            c.headers.update({info["csrf_header"]: info["csrf"],
+                              "X-Client-Id": str(info["client_id"]),
+                              "X-Project-Id": str(info["project_id"])})
             r1 = c.post("/api/scans", json={"target": "example.com", "profile": "custom", "modules": ["_gate"]})
             r2 = c.post("/api/scans", json={"target": "example.org", "profile": "custom", "modules": ["_gate"]})
             assert r1.status_code == 201 and r2.status_code == 201

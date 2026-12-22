@@ -78,6 +78,9 @@ def scan_to_dict(db: Session, scan: Scan, *, include_modules: bool = True,
     ).all()
     data = {
         "id": scan.id,
+        "client_id": getattr(scan, "client_id", None),
+        "project_id": getattr(scan, "project_id", None),
+        "created_by_user_id": getattr(scan, "created_by_user_id", None),
         "target": scan.target_value,
         "target_kind": scan.target_kind,
         "profile": scan.profile,

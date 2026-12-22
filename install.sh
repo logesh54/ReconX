@@ -16,7 +16,7 @@
 #   --quiet                  only warnings/errors and the final summary
 set -Eeuo pipefail
 
-RECONX_VERSION="0.8.0"
+RECONX_VERSION="0.9.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 MODE="system"

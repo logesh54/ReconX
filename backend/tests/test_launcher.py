@@ -30,7 +30,8 @@ def free_port() -> int:
     return port
 
 
-def rx(data: Path, cfg: Path, *args: str, env_extra: dict | None = None, timeout: int = 90) -> subprocess.CompletedProcess:
+def rx(data: Path, cfg: Path, *args: str, env_extra: dict | None = None, timeout: int = 90,
+       input_text: str | None = None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     for k in ("RECONX_DATABASE_URL", "RECONX_PORT", "RECONX_HOST", "RECONX_INSTANCE_ID",
               "RECONX_PYTHON", "RECONX_BROWSER", "RECONX_TESTSSL"):
@@ -46,7 +47,22 @@ def rx(data: Path, cfg: Path, *args: str, env_extra: dict | None = None, timeout
     return subprocess.run(
         [str(VENV_PY), "-m", "reconx.cli.launcher", *args],
         env=env, capture_output=True, text=True, timeout=timeout, cwd=str(REPO_ROOT),
+        input=input_text,
     )
+
+
+TEST_PW = "-".join(("Cli", "Guard", "Pass", "123!"))
+
+
+def bootstrap_admin(data: Path, cfg: Path, username: str = "admin") -> None:
+    p = rx(data, cfg, "auth", "init", "--username", username,
+           input_text=f"{TEST_PW}\n{TEST_PW}\n")
+    assert p.returncode == 0, p.stderr + p.stdout
+
+
+def cli_login(data: Path, cfg: Path, username: str = "admin") -> None:
+    p = rx(data, cfg, "auth", "login", "--username", username, input_text=f"{TEST_PW}\n")
+    assert p.returncode == 0, p.stderr + p.stdout
 
 
 def health(port: int) -> dict | None:
@@ -330,6 +346,8 @@ def test_no_browser_without_display_or_override(env):
 def test_scan_cli_end_to_end(env):
     data, cfg, port = env["data"], env["config"], free_port()
     assert rx(data, cfg, "start", "--no-browser", "--port", str(port)).returncode == 0
+    bootstrap_admin(data, cfg)
+    cli_login(data, cfg)
 
     p = rx(data, cfg, "scan", "example.com", "--wait")
     assert p.returncode == 0, p.stderr
@@ -374,6 +392,11 @@ def test_scan_cli_end_to_end(env):
 
 def test_scan_auto_starts_backend_headless(env):
     data, cfg = env["data"], env["config"]
+    bootstrap_admin(data, cfg)
+    port = free_port()
+    assert rx(data, cfg, "start", "--no-browser", "--port", str(port)).returncode == 0
+    cli_login(data, cfg)
+    assert rx(data, cfg, "stop").returncode == 0
     p = rx(data, cfg, "scan", "example.com", "--wait")
     assert p.returncode == 0, p.stderr
     assert "not running - starting it (browser suppressed)" in p.stdout
@@ -385,9 +408,9 @@ def test_db_cli_migrate_backup_restore(env):
     data, cfg = env["data"], env["config"]
     p = rx(data, cfg, "db", "migrate")
     assert p.returncode == 0, p.stderr
-    assert "0002" in p.stdout
+    assert "0003" in p.stdout
     p = rx(data, cfg, "db", "status")
-    assert p.returncode == 0 and "Revision:  0002" in p.stdout and "22/22 expected" in p.stdout
+    assert p.returncode == 0 and "Revision:  0003" in p.stdout and "30/30 expected" in p.stdout
 
     p = rx(data, cfg, "db", "backup", "--label", "pytest")
     assert p.returncode == 0 and "Backup written" in p.stdout

@@ -169,12 +169,45 @@ def _tail(path: Path, lines: int = 15) -> str:
         return "(no log output)"
 
 
-def _http_json(method: str, url: str, *, body: dict | None = None, timeout: float = 10.0) -> dict:
+def _cli_session_path() -> Path:
+    return config_file().parent / "cli-session.json"
+
+
+def _cli_session() -> dict | None:
+    try:
+        p = _cli_session_path()
+        if p.is_file():
+            data = json.loads(p.read_text())
+            if isinstance(data, dict) and data.get("session"):
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _session_headers(mutating: bool = False, *, required: bool = True) -> dict:
+    s = _cli_session()
+    if not s:
+        if required:
+            raise ApiError(401, "CLI is not logged in. Run: reconx auth login --username <name>")
+        return {}
+    h = {"Cookie": f"reconx_session={s['session']}"}
+    if mutating:
+        h["X-CSRF-Token"] = s.get("csrf_token", "")
+    if s.get("client_id") is not None:
+        h["X-Client-Id"] = str(s["client_id"])
+    if s.get("project_id") is not None:
+        h["X-Project-Id"] = str(s["project_id"])
+    return h
+
+
+def _http_json(method: str, url: str, *, body: dict | None = None, timeout: float = 10.0,
+               headers: dict | None = None) -> dict:
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        url, data=data, method=method,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-    )
+    hdrs = {"Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
@@ -590,7 +623,8 @@ def _print_scan_wait(port: int, scan_id: int) -> int:
     started = time.monotonic()
     while True:
         try:
-            scan = _http_json("GET", f"{base}/api/scans/{scan_id}", timeout=5)
+            scan = _http_json("GET", f"{base}/api/scans/{scan_id}", timeout=5,
+                              headers=_session_headers())
         except ApiError as exc:
             print(f"Error polling scan: {exc.message}", file=sys.stderr)
             return 1
@@ -641,7 +675,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if payload["profile"] is None:
         payload.pop("profile")
     try:
-        scan = _http_json("POST", f"http://127.0.0.1:{port}/api/scans", body=payload, timeout=15)
+        hdrs = _session_headers(mutating=True)
+        scan = _http_json("POST", f"http://127.0.0.1:{port}/api/scans", body=payload,
+                          timeout=15, headers=hdrs)
     except ApiError as exc:
         print(f"Error: {exc.message}", file=sys.stderr)
         return 1
@@ -655,7 +691,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     rc = _print_scan_wait(port, scan["id"])
     if args.json:
         try:
-            final = _http_json("GET", f"http://127.0.0.1:{port}/api/scans/{scan['id']}", timeout=5)
+            final = _http_json("GET", f"http://127.0.0.1:{port}/api/scans/{scan['id']}", timeout=5,
+                               headers=_session_headers())
             print(json.dumps(final, indent=2))
         except ApiError:
             pass
@@ -666,7 +703,8 @@ def cmd_scans(args: argparse.Namespace) -> int:
     state = _require_running()
     port = int(state["port"])
     try:
-        data = _http_json("GET", f"http://127.0.0.1:{port}/api/scans?limit={args.limit}", timeout=10)
+        data = _http_json("GET", f"http://127.0.0.1:{port}/api/scans?limit={args.limit}", timeout=10,
+                          headers=_session_headers())
     except ApiError as exc:
         print(f"Error: {exc.message}", file=sys.stderr)
         return 1
@@ -687,28 +725,25 @@ def cmd_scans(args: argparse.Namespace) -> int:
 
 
 def cmd_reports(args: argparse.Namespace) -> int:
-    root = reports_dir()
-    entries: list[dict] = []
-    if root.is_dir():
-        for t in sorted(p for p in root.iterdir() if p.is_dir()):
-            for s in sorted(p for p in t.iterdir() if p.is_dir()):
-                files = sorted(f for f in s.rglob("*") if f.is_file())
-                if files:
-                    entries.append({
-                        "target": t.name, "scan": s.name,
-                        "files": [{"name": f.name, "size_bytes": f.stat().st_size,
-                                   "path": str(f)} for f in files],
-                    })
+    state = _require_running()
+    port = int(state["port"])
+    try:
+        data = _http_json("GET", f"http://127.0.0.1:{port}/api/reports", timeout=10,
+                          headers=_session_headers())
+    except ApiError as exc:
+        print(f"Error: {exc.message}", file=sys.stderr)
+        return 1
+    items = data.get("items", [])
     if args.json:
-        print(json.dumps({"reports_dir": str(root), "items": entries}, indent=2))
+        print(json.dumps(data, indent=2))
         return 0
-    if not entries:
-        print(f"No reports generated yet. Report directory: {root}")
+    if not items:
+        print("No reports generated yet.")
         return 0
-    for e in entries:
-        print(f"{e['target']} / {e['scan']}")
+    for e in items:
+        print(f"{e['target']} / scan-{e['scan_id']:03d}")
         for f in e["files"]:
-            print(f"  {f['name']:<28} {f['size_bytes']:>10} bytes")
+            print(f"  {f['id']:>5} {f['name']:<28} {f['size_bytes']:>10} bytes")
     return 0
 
 
@@ -746,6 +781,20 @@ def cmd_db(args: argparse.Namespace) -> int:
         if getattr(args, "json", False):
             passthrough.append("--json")
     return _run_db_module(passthrough)
+
+
+def cmd_auth(args: argparse.Namespace) -> int:
+    """Dispatch auth bootstrap/login/logout inside the application virtualenv."""
+    action = args.auth_command
+    cmd = [str(_venv_python()), "-m", "reconx.auth_bootstrap", action]
+    if action in ("init", "login"):
+        cmd += ["--username", args.username]
+    if action == "login":
+        if getattr(args, "client_id", None) is not None:
+            cmd += ["--client-id", str(args.client_id)]
+        if getattr(args, "project_id", None) is not None:
+            cmd += ["--project-id", str(args.project_id)]
+    return subprocess.run(cmd, env=_server_env("cli")).returncode
 
 
 def cmd_tools(args: argparse.Namespace) -> int:
@@ -862,6 +911,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("reports", help="List generated reports")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_reports)
+
+    sp = sub.add_parser("auth", help="Authentication bootstrap / CLI login")
+    auth_sub = sp.add_subparsers(dest="auth_command", required=True)
+    a = auth_sub.add_parser("init", help="Create the first Super Admin (interactive password)")
+    a.add_argument("--username", required=True)
+    a = auth_sub.add_parser("login", help="Log the CLI in (interactive password)")
+    a.add_argument("--username", required=True)
+    a.add_argument("--client-id", type=int, default=None)
+    a.add_argument("--project-id", type=int, default=None)
+    a = auth_sub.add_parser("logout", help="Remove the stored CLI session")
+    sp.set_defaults(func=cmd_auth)
 
     sp = sub.add_parser("db", help="Database maintenance (migrate/backup/restore)")
     db_sub = sp.add_subparsers(dest="db_command", required=True)

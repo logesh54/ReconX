@@ -35,8 +35,8 @@ def test_health(client):
     h = r.json()
     assert h["status"] == "ok" and h["app"] == "reconx"
     assert h["instance_id"] == "test-instance"
-    assert h["db"]["ok"] is True and h["db"]["revision"] == "0002"
-    assert h["phase"] == 8 and h["version"] == "0.8.0"
+    assert h["db"]["ok"] is True and h["db"]["revision"] == "0003"
+    assert h["phase"] == 9 and h["version"] == "0.9.0"
     assert isinstance(h["pid"], int) and h["pid"] > 0
 
 
@@ -248,7 +248,7 @@ def test_scan_create_and_cancel_are_audited(client):
     create = next(a for a in items if a["action"] == "scan.create")
     assert create["detail"]["target"] == "example.com"
     assert create["detail"]["modules"] == ["scope_check", "domain_intel", "dns_intel"]
-    assert create["actor"] == "web"
+    assert create["actor"] == "testadmin"
 
 
 # --------------------------------------------------------------------------- settings
@@ -300,21 +300,26 @@ def test_save_existing_secret_keeps_it(client):
 def test_reports_listing_and_download(client, app_env):
     r = client.get("/api/reports")
     assert r.status_code == 200 and r.json()["items"] == []
-    reports = app_env["data"] / "reports"
-    f = reports / "example.com" / "scan-001" / "report.html"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text("<h1>hello</h1>")
+    scan = wait_scan(client, create_scan(client)["id"])
+    gen = client.post(f"/api/scans/{scan['id']}/reports", json={"formats": ["html"]})
+    assert gen.status_code == 201, gen.text
+    files = gen.json()["files"]
+    html = next(f for f in files if f["name"] == "report.html")
+    assert html["rel_path"] == f"example.com/scan-{scan['id']:03d}/report.html"
+    assert html["download_url"] == f"/api/reports/{html['report_id']}/download"
 
-    r = client.get("/api/reports")
-    items = r.json()["items"]
+    items = client.get("/api/reports").json()["items"]
     assert items and items[0]["target"] == "example.com"
-    assert items[0]["files"][0]["rel_path"] == "example.com/scan-001/report.html"
+    assert items[0]["files"][0]["rel_path"] == files[0]["rel_path"]
 
-    dl = client.get("/api/reports/file", params={"path": "example.com/scan-001/report.html"})
-    assert dl.status_code == 200 and dl.text == "<h1>hello</h1>"
+    dl = client.get(html["download_url"])
+    assert dl.status_code == 200 and "ReconX" in dl.text and "<html" in dl.text.lower()
 
+    # The legacy path-based downloader no longer exists; arbitrary paths are 404.
     bad = client.get("/api/reports/file", params={"path": "../../etc/passwd"})
     assert bad.status_code == 404
+    bad2 = client.get("/api/reports/999999/download")
+    assert bad2.status_code == 404
 
 
 # --------------------------------------------------------------------------- security middleware
@@ -347,11 +352,17 @@ def test_security_headers_present(client):
 def test_write_rate_limit(app_env):
     from fastapi.testclient import TestClient
 
+    from conftest import _seed_test_auth
     from reconx.api.app import create_app
     from reconx.config import AppConfig
 
     app2 = create_app(config=AppConfig(), allowed_hosts={"testserver"}, mutation_rate_limit=2)
     with TestClient(app2) as c:
+        info = _seed_test_auth(app2)
+        c.cookies.set(info["cookie_name"], info["cookie"])
+        c.headers.update({info["csrf_header"]: info["csrf"],
+                          "X-Client-Id": str(info["client_id"]),
+                          "X-Project-Id": str(info["project_id"])})
         assert c.post("/api/scans", json={"target": "bad target"}).status_code == 422
         assert c.post("/api/scans", json={"target": "bad target"}).status_code == 422
         r = c.post("/api/scans", json={"target": "bad target"})

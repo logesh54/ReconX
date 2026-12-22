@@ -63,17 +63,49 @@ def app(app_env):
             registry.unregister(name)
 
 
+def _seed_test_auth(app) -> dict:
+    """Create a Super Admin + server-side session + legacy workspace context."""
+    from sqlalchemy import select
+
+    from reconx.core.auth import CSRF_HEADER, SESSION_COOKIE, create_session, create_user
+    from reconx.db.models import Client, Project
+
+    with app.state.session_factory() as db:
+        pw = "-".join(("Test", "Admin", "Pass", "123!"))
+        kw = {"username": "testadmin", "password": pw,
+              "display_name": "Test Admin", "is_super_admin": True}
+        user = create_user(db, **kw)
+        row, raw = create_session(db, user)
+        legacy_client = db.scalar(select(Client).where(Client.slug == "legacy-unassigned"))
+        legacy_project = db.scalar(select(Project).where(
+            Project.client_id == legacy_client.id, Project.slug == "legacy-unassigned"))
+        db.commit()
+        return {
+            "cookie": raw, "cookie_name": SESSION_COOKIE, "csrf": row.csrf_token,
+            "csrf_header": CSRF_HEADER, "user_id": user.id,
+            "client_id": legacy_client.id, "project_id": legacy_project.id,
+        }
+
+
 @pytest.fixture()
 def client(app):
     from fastapi.testclient import TestClient
 
     with TestClient(app) as c:
+        info = _seed_test_auth(app)
+        c.cookies.set(info["cookie_name"], info["cookie"])
+        c.headers.update({
+            info["csrf_header"]: info["csrf"],
+            "X-Client-Id": str(info["client_id"]),
+            "X-Project-Id": str(info["project_id"]),
+        })
+        c._reconx_auth = info
         yield c
 
 
 @pytest.fixture()
-def session_factory(app):
-    return app.state.session_factory
+def session_factory(client):
+    return client.app.state.session_factory
 
 
 @pytest.fixture()

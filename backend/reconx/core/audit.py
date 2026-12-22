@@ -1,21 +1,20 @@
-"""Audit logging helper."""
+"""Audit logging helper (tenant-aware)."""
 
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from ..db.models import AuditLog
+from .auth import record_audit
 
 
 def audit(db: Session, action: str, *, actor: str = "system", object_type: str | None = None,
           object_id: str | int | None = None, detail: dict | None = None,
-          client: str | None = None) -> None:
-    """Append an audit row (caller commits)."""
-    db.add(AuditLog(
-        actor=actor,
-        action=action,
-        object_type=object_type,
-        object_id=None if object_id is None else str(object_id),
-        detail_json=detail,
-        client=client,
-    ))
+          client: str | None = None, user_id: int | None = None,
+          client_id: int | None = None, project_id: int | None = None,
+          outcome: str = "success") -> None:
+    """Append an audit row (caller commits). `client` is the legacy peer string."""
+    record_audit(
+        db, action, actor=actor, user_id=user_id, object_type=object_type,
+        object_id=object_id, detail=detail, peer=client,
+        client_id=client_id, project_id=project_id, outcome=outcome,
+    )

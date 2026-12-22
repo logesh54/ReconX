@@ -160,4 +160,4 @@ def test_phase5_results_serializers_and_dashboard(client):
     assert stats["tls_hosts"] == 4
     assert stats["email_domains"] == 3
     assert stats["email_dmarc_missing"] == 1
-    assert d["phase"] == 8 and d["version"] == "0.8.0"
+    assert d["phase"] == 9 and d["version"] == "0.9.0"

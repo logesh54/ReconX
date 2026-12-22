@@ -9,9 +9,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...core.audit import audit
+from ...core.auth import WRITE_ROLES, record_access_denied, record_audit
 from ...core.profiles import get_profile
 from ...core.settings import get_settings
 from ...core.validation import TargetValidationError, target_allowed, validate_target
+from ...core.orchestrator import ScanJobContext
 from ...db.models import (
     AsnInformation,
     CdnDetection,
@@ -35,7 +37,7 @@ from ...db.models import (
     utcnow,
 )
 from ...modules import registry
-from ..deps import get_db
+from ..deps import get_db, get_workspace, peer_of, require_workspace_role
 from ..schemas import ScanCreate
 from ..serialize import (
     asn_to_dict,
@@ -68,9 +70,26 @@ def _client(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+def _workspace_scan(db: Session, workspace, scan_id: int, request: Request, action: str) -> Scan:
+    """Resolve a scan only inside its owning workspace; cross-tenant IDs are 404."""
+    scan = db.get(Scan, scan_id)
+    if scan is None or scan.client_id != workspace.client_id or scan.project_id != workspace.project_id:
+        if scan is not None:
+            record_access_denied(db, workspace.user, "access.scan_denied", "scan", scan_id,
+                                 attempted_client_id=scan.client_id,
+                                 attempted_project_id=scan.project_id,
+                                 peer=peer_of(request))
+            db.commit()
+        _fail(404, "not_found", f"Scan {scan_id} not found.")
+    return scan
+
+
 # --------------------------------------------------------------------------- create
 @router.post("/scans", status_code=201)
-def create_scan(payload: ScanCreate, request: Request, db: Session = Depends(get_db)) -> dict:
+def create_scan(payload: ScanCreate, request: Request, workspace=Depends(get_workspace),
+                db: Session = Depends(get_db)) -> dict:
+    require_workspace_role(workspace, WRITE_ROLES, db=db, action="create scans",
+                           object_type="project", object_id=workspace.project_id, request=request)
     try:
         info = validate_target(payload.target)
     except TargetValidationError as exc:
@@ -111,9 +130,13 @@ def create_scan(payload: ScanCreate, request: Request, db: Session = Depends(get
     if not planned:
         _fail(422, "no_modules", "No registered modules would run for this profile and mode.")
 
-    target = db.scalar(select(Target).where(Target.value == info.value))
+    target = db.scalar(select(Target).where(
+        Target.client_id == workspace.client_id, Target.project_id == workspace.project_id,
+        Target.value == info.value,
+    ))
     if target is None:
-        target = Target(kind=info.kind, value=info.value, label=payload.label)
+        target = Target(client_id=workspace.client_id, project_id=workspace.project_id,
+                        kind=info.kind, value=info.value, label=payload.label)
         db.add(target)
         db.flush()
     elif payload.label:
@@ -127,6 +150,9 @@ def create_scan(payload: ScanCreate, request: Request, db: Session = Depends(get
         "requested_modules": payload.modules or [],
     }
     scan = Scan(
+        client_id=workspace.client_id,
+        project_id=workspace.project_id,
+        created_by_user_id=workspace.user.id,
         target_id=target.id,
         target_value=info.value,
         target_kind=info.kind,
@@ -134,7 +160,7 @@ def create_scan(payload: ScanCreate, request: Request, db: Session = Depends(get
         mode=payload.mode,
         status="queued",
         authorized=bool(payload.authorized),
-        scope_note=(payload.scope_note or "").strip() or None,
+        scope_note=((payload.scope_note or payload.note or "")).strip() or None,
         requested_by=payload.requested_by,
         options_json=options,
     )
@@ -142,19 +168,25 @@ def create_scan(payload: ScanCreate, request: Request, db: Session = Depends(get
     db.flush()
     for idx, spec in enumerate(planned):
         db.add(ScanModule(
+            client_id=workspace.client_id, project_id=workspace.project_id,
             scan_id=scan.id, name=spec.name, title=spec.title,
             activity=spec.activity, order_index=idx, status="pending",
         ))
-    audit(
-        db, "scan.create", actor=payload.requested_by, object_type="scan", object_id=scan.id,
+    record_audit(
+        db, "scan.create", actor=workspace.user.username, user_id=workspace.user.id,
+        object_type="scan", object_id=scan.id,
         detail={"target": info.value, "profile": profile_id, "mode": payload.mode,
                 "modules": [s.name for s in planned], "unavailable": unavailable,
                 "authorized": bool(payload.authorized)},
-        client=_client(request),
+        peer=_client(request), client_id=workspace.client_id, project_id=workspace.project_id,
     )
     db.commit()
 
-    request.app.state.orchestrator.submit(scan.id)
+    job = ScanJobContext(
+        scan_id=scan.id, client_id=workspace.client_id, project_id=workspace.project_id,
+        initiated_by_user_id=workspace.user.id,
+    )
+    request.app.state.orchestrator.submit(job)
     return scan_to_dict(db, scan)
 
 
@@ -165,11 +197,12 @@ def list_scans(
     offset: int = Query(0, ge=0),
     status: str | None = Query(None, max_length=20),
     target: str | None = Query(None, max_length=253),
+    workspace=Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
     q = select(Scan)
     cq = select(func.count(Scan.id))
-    conds = []
+    conds = [Scan.client_id == workspace.client_id, Scan.project_id == workspace.project_id]
     if status:
         conds.append(Scan.status == status)
     if target:
@@ -188,18 +221,18 @@ def list_scans(
 
 
 @router.get("/scans/{scan_id}")
-def get_scan(scan_id: int, db: Session = Depends(get_db)) -> dict:
-    scan = db.get(Scan, scan_id)
-    if scan is None:
-        _fail(404, "not_found", f"Scan {scan_id} not found.")
+def get_scan(scan_id: int, request: Request, workspace=Depends(get_workspace),
+             db: Session = Depends(get_db)) -> dict:
+    scan = _workspace_scan(db, workspace, scan_id, request, "view scan")
     return scan_to_dict(db, scan, include_logs=True)
 
 
 @router.post("/scans/{scan_id}/cancel")
-def cancel_scan(scan_id: int, request: Request, db: Session = Depends(get_db)) -> dict:
-    scan = db.get(Scan, scan_id)
-    if scan is None:
-        _fail(404, "not_found", f"Scan {scan_id} not found.")
+def cancel_scan(scan_id: int, request: Request, workspace=Depends(get_workspace),
+                db: Session = Depends(get_db)) -> dict:
+    scan = _workspace_scan(db, workspace, scan_id, request, "cancel scan")
+    require_workspace_role(workspace, WRITE_ROLES, db=db, action="cancel scans",
+                           object_type="scan", object_id=scan.id, request=request)
     before = scan.status
     if before in ("completed", "failed", "cancelled"):
         _fail(409, "not_cancellable", f"Scan {scan_id} is already {before}.")
@@ -208,8 +241,10 @@ def cancel_scan(scan_id: int, request: Request, db: Session = Depends(get_db)) -
     result = orch.request_cancel(scan_id)
     if result is None:
         _fail(404, "not_found", f"Scan {scan_id} not found.")
-    audit(db, "scan.cancel", actor="web", object_type="scan", object_id=scan_id,
-          detail={"previous_status": before, "result": result}, client=_client(request))
+    record_audit(db, "scan.cancel", actor=workspace.user.username, user_id=workspace.user.id,
+                 object_type="scan", object_id=scan_id,
+                 detail={"previous_status": before, "result": result},
+                 peer=_client(request), client_id=workspace.client_id, project_id=workspace.project_id)
     db.commit()
     db.expire_all()
     scan = db.get(Scan, scan_id)
@@ -217,10 +252,9 @@ def cancel_scan(scan_id: int, request: Request, db: Session = Depends(get_db)) -
 
 
 @router.get("/scans/{scan_id}/results")
-def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
-    scan = db.get(Scan, scan_id)
-    if scan is None:
-        _fail(404, "not_found", f"Scan {scan_id} not found.")
+def scan_results(scan_id: int, request: Request, workspace=Depends(get_workspace),
+                 db: Session = Depends(get_db)) -> dict:
+    scan = _workspace_scan(db, workspace, scan_id, request, "view scan results")
 
     def rows(model) -> list[dict]:
         items = db.scalars(
@@ -328,11 +362,10 @@ def scan_results(scan_id: int, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/scans/{scan_id}/graph")
-def scan_graph(scan_id: int, db: Session = Depends(get_db)) -> dict:
+def scan_graph(scan_id: int, request: Request, workspace=Depends(get_workspace),
+               db: Session = Depends(get_db)) -> dict:
     """Evidence-derived asset graph. Edges exist only when backed by stored data."""
-    scan = db.get(Scan, scan_id)
-    if scan is None:
-        _fail(404, "not_found", f"Scan {scan_id} not found.")
+    scan = _workspace_scan(db, workspace, scan_id, request, "view scan graph")
 
     target_node_id = f"target:{scan.target_value}"
     nodes: dict[str, dict] = {
@@ -465,12 +498,13 @@ def scan_graph(scan_id: int, db: Session = Depends(get_db)) -> dict:
 @router.get("/scans/{scan_id}/log")
 def scan_log(
     scan_id: int,
+    request: Request,
     limit: int = Query(200, ge=1, le=1000),
     since_id: int = Query(0, ge=0),
+    workspace=Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict:
-    if db.get(Scan, scan_id) is None:
-        _fail(404, "not_found", f"Scan {scan_id} not found.")
+    _workspace_scan(db, workspace, scan_id, request, "view scan log")
     rows = db.scalars(
         select(ScanLog)
         .where(ScanLog.scan_id == scan_id, ScanLog.id > since_id)

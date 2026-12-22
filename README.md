@@ -4,17 +4,18 @@ Local-first cybersecurity reconnaissance platform for **authorized** domain and 
 intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
 SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
 
-> **Build status: Phase 8 complete (v0.8.0) — all feature phases delivered.** ReconX is a
-> complete local-first Domain & IP Intelligence platform: 14 reconnaissance modules across
-> RDAP/DNS/subdomain/IP intel, HTTP/tech/WAF/CDN, **security headers assessment**, TLS +
-> email security, authorized port/service discovery and passive related assets — with every
-> intelligence page, scan detail, evidence-only graph, dedicated Security Headers dashboard
-> tab, **report generation** (HTML, real PDF via WeasyPrint, JSON, per-category CSV,
-> multi-sheet XLSX, evidence folder + SHA-256 manifest) and **historical scan comparison**
-> (14 categories, added/removed/changed + newly-expired certificates). Everything is
-> loopback-only by default, active scans require explicit authorization, and nothing is
-> fabricated: sections with no data say so. Phase 8 docs:
-> `docs/PHASE-8-ACCEPTANCE.md`; all phase acceptance files live in `docs/`.
+> **Build status: Phase 9 implementation present (v0.9.0) — final read-only acceptance audit verdict: READY FOR LIVE MIGRATION APPROVAL (see `docs/PHASE-9-ACCEPTANCE.md` §8); controlled live migration `0002` → `0003` completed 2026-12-22 under explicit approval (see §9). Live server running loopback-only at `http://127.0.0.1:8001`.**
+> ReconX is a local-first Domain & IP Intelligence platform with **per-client/per-project
+> isolation, scrypt authentication, server-side sessions, CSRF protection and four roles**
+> layered over the existing 14 reconnaissance modules, security headers, evidence-driven
+> reports (HTML/PDF/JSON/CSV/XLSX + manifest) and scan comparison. Every tenant API route is
+> workspace-scoped from the authenticated user's membership and database ownership; the
+> background worker carries immutable client/project/user context; files live under
+> `~/.local/share/reconx/clients/<client_id>/` with 700/600 permissions and canonical-path
+> containment; project export/import uses verified SHA-256 ZIP bundles. Still loopback-only
+> by default; active scans require explicit authorization; no live database migration is
+> performed without separate approval. Phase 9 docs: `docs/PHASE-9-ACCEPTANCE.md`.
+> All phase acceptance files live in `docs/`.
 
 ---
 
@@ -24,7 +25,8 @@ SQLite storage with versioned migrations and backups — bound to `127.0.0.1` on
 git clone https://github.com/logesh54/ReconX.git
 cd ReconX
 ./install.sh          # non-root: automatic per-user install; root/sudo: system install
-reconx                # start backend + open dashboard
+reconx auth init --username admin   # create the first Super Admin (interactive password)
+reconx                # start backend + open dashboard, then sign in in the browser
 ```
 
 If the installer reports that `~/.local/bin` is not in your `PATH`:
@@ -37,14 +39,23 @@ Then use it:
 
 ```bash
 reconx status
+reconx auth login --username admin             # CLI needs a session for workspace APIs
 reconx scan example.com --wait                 # quick_recon: scope_check + RDAP + DNS
 reconx scan example.com -p domain_intelligence --wait
 reconx scan 1.1.1.1 -p ip_intelligence --wait
 reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
 reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
 reconx reports                                       # list generated report bundles (generate via Reports page or POST /api/scans/<id>/reports)
+reconx auth logout                                   # remove the mode-600 CLI session file
 reconx stop
 ```
+
+**Authentication is required for the dashboard and all `/api` routes except `/api/health`
+and the login/status endpoints.** Accounts are created by an administrator (or the first
+Super Admin via `reconx auth init`); there is no public registration. The CLI stores only
+the server-issued session cookie + CSRF token in `~/.config/reconx/cli-session.json`
+(mode 600) for *that host* and user; remove it with `reconx auth logout`. Client/project
+workspaces are selected per session and every permission is re-checked server-side.
 
 **No Node.js/npm is needed for a normal install:** the repository ships a prebuilt
 `frontend/dist`. Use `./install.sh --build-frontend` (or `--user --build-frontend`) only when
@@ -191,7 +202,9 @@ API: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `
 `/api/intel/cdn`, `/api/intel/technology`, `/api/intel/tls`, `/api/intel/email`,
 `/api/intel/ports`, `/api/intel/related`, `/api/settings`, `/api/audit`, `/api/reports`,
 `POST /api/scans/{scan_id}/reports`, `GET /api/scans/{base_id}/compare/{other_id}`, tool
-availability via `/api/meta`. OpenAPI docs at `/api/docs`.
+availability via `/api/meta`. OpenAPI/Swagger docs (`/api/docs`, `/api/redoc`,
+`/api/openapi.json`) are disabled by default and available only with
+`RECONX_ENABLE_API_DOCS=1` for development.
 
 ### Phase 2 intelligence modules
 
@@ -349,17 +362,23 @@ reconx (CLI launcher, stdlib only)
 ```
 
 Adding a reconnaissance module = create `reconx/modules/builtin/<name>.py`, define a
-`ModuleSpec`, call `register(spec, runner)`; the core, API, UI and database are untouched
-(the database schema contains all 22 tables for the delivered result types).
+`ModuleSpec`, call `register(spec, runner)`; tenant ownership is inherited from the
+immutable worker scan context, so new modules do not need per-module tenant code.
 
-### Database (22 tables)
+### Database (30 tables)
 
-`targets`, `scans`, `scan_modules`, `scan_logs`, `domains`, `dns_records`, `subdomains`,
-`ip_addresses`, `asn_information`, `waf_detections`, `cdn_detections`, `security_headers`,
-`technologies`, `tls_certificates`, `email_security`, `related_assets`, `open_ports`,
-`findings`, `evidence`, `reports`, `application_settings`, `audit_logs`.
+Tenant/identity tables: `clients`, `projects`, `users`, `client_memberships`,
+`project_memberships`, `sessions`, `exports`, `scan_comparisons`. Tenant-owned result
+tables: `targets`, `scans`, `scan_modules`, `scan_logs`, `domains`, `dns_records`,
+`subdomains`, `ip_addresses`, `asn_information`, `waf_detections`, `cdn_detections`,
+`security_headers`, `technologies`, `tls_certificates`, `email_security`,
+`related_assets`, `open_ports`, `findings`, `evidence`, `reports`. Global:
+`application_settings`, `audit_logs`.
 
-* **Migrations:** Alembic (`backend/migrations`, current head `0002_security_headers`; `0001` initial schema). Migrations run automatically
+* **Migrations:** Alembic (`backend/migrations`, current head `0003_multi_client_isolation`;
+  `0001` initial schema, `0002_security_headers`). Migration `0003` adds composite
+  `(client_id, project_id)` foreign keys, non-null ownership, indexes and the legacy
+  workspace/backfill. Migrations run automatically
   on server start (with a pre-migration backup when the schema is behind) and manually
   via `reconx db migrate`.
 * **Backups:** consistent SQLite online backup API → `~/.local/share/reconx/backups/`
@@ -367,14 +386,34 @@ Adding a reconnaissance module = create `reconx/modules/builtin/<name>.py`, defi
   restores; retention = `backup.retention` setting (default 10). `reconx db restore <file>`
   validates the backup with `PRAGMA integrity_check`, saves the current DB as
   `pre-restore` first, then swaps it in. Restore/migrate are refused while the server runs
-  (override with `--force` at your own risk; backup works while running).
+  (override with `--force` at your own risk; backup works while running). **Backup/restore
+  is deliberately a host-administrator CLI operation, not a web API or RBAC capability:**
+  access is controlled by the host OS account/permissions (data files and backup directory
+  mode 600/dir 700); web roles do not govern host-level database maintenance.
 * **Evidence model:** every module output is stored with `source`, `collected_at`, and a
   raw payload (`evidence.payload_json`); findings carry `classification`
   (`confirmed` | `observation` | `informational`) separate from `severity`.
 
 ### Security posture
 
-* Binds `127.0.0.1` by default; non-loopback binding prints a warning (no auth exists).
+* Binds `127.0.0.1` by default; non-loopback binding prints a warning (authentication/RBAC
+  now exists but loopback binding remains the supported deployment).
+* **Authentication:** scrypt password hashes with per-user random salts (default
+  `N=16384, r=8, p=1, dklen=64`; configurable/validated via `RECONX_SCRYPT_N/_R/_P/_DKLEN`
+  within bounded, memory-capped ranges — 16 MiB minimum, 128 MiB maximum — with the exact
+  parameters stored in every encoded hash so verification survives config changes);
+  server-side sessions store only SHA-256 token hashes; cookie `reconx_session` is HttpOnly,
+  SameSite=Strict, Path=/, Secure over HTTPS; CSRF token header `X-CSRF-Token` required on
+  every mutating API call; login is rate-limited with generic errors; sessions expire
+  (absolute/idle) and are revoked on logout, password change, account disablement and
+  administrative revocation, each producing an explicit audit event
+  (`auth.session_revoked` / `auth.sessions_revoked`).
+* **Tenant isolation:** every tenant-owned row carries non-null `client_id`/`project_id`
+  with composite foreign keys; APIs resolve the authenticated user's membership and DB
+  resource ownership; cross-tenant resource IDs return non-disclosing 404; no global
+  fallback. Background scans carry an immutable `ScanJobContext`; files live under
+  per-client `clients/<client_id>/` directories (700/600) with canonical containment;
+  reports/exports download by authenticated DB IDs only.
 * **DNS-rebinding protection:** requests whose `Host` header is not loopback (or the
   configured host) get `421`.
 * **Cross-origin writes blocked** (`403`) on POST/PUT/PATCH/DELETE when `Origin` is foreign.
@@ -397,7 +436,14 @@ Adding a reconnaissance module = create `reconx/modules/builtin/<name>.py`, defi
   to accept the Go `httpx`.
 * **Secrets** (optional API keys) are stored locally and are write-only through the API
   (`••••••••`), never written to audit logs or returned.
-* Reports path traversal is blocked; report files are served only from the reports dir.
+* **API docs:** `/api/docs`, `/api/redoc`, `/api/openapi.json` are disabled (404) in the
+  default runtime; developers can opt in with `RECONX_ENABLE_API_DOCS=1` (not recommended
+  while handling real client data).
+* Report/export downloads resolve DB IDs to client-scoped files under
+  `clients/<client_id>/...`; traversal, symlink escape and arbitrary path APIs are blocked.
+* **Legacy data:** pre-isolation records are all assigned to `Legacy Workspace — Unassigned`
+  / `Unassigned Legacy Scans` without inferring ownership; existing report drift (87 DB
+  rows vs 85 files) is preserved and must be reconciled manually.
 
 ---
 
@@ -443,7 +489,11 @@ Runtime settings (stored in `application_settings`, editable in the dashboard or
 
 Environment overrides: `RECONX_HOME`, `RECONX_DATA_DIR`, `RECONX_CONFIG_DIR`,
 `RECONX_PORT`, `RECONX_HOST`, `RECONX_OPEN_BROWSER=0`, `RECONX_BROWSER` (browser command),
-`RECONX_TESTSSL`, `RECONX_TOOL_DIRS`, `RECONX_DATABASE_URL`.
+`RECONX_TESTSSL`, `RECONX_TOOL_DIRS`, `RECONX_DATABASE_URL`, session lifetimes
+`RECONX_SESSION_ABSOLUTE_MINUTES` / `RECONX_SESSION_IDLE_MINUTES`, scrypt parameters
+`RECONX_SCRYPT_N` (16384–262144 power of two), `RECONX_SCRYPT_R` (1–32),
+`RECONX_SCRYPT_P` (1–16), `RECONX_SCRYPT_DKLEN` (32–128; total scrypt memory ≤ 128 MiB),
+and `RECONX_ENABLE_API_DOCS=1` to expose Swagger/OpenAPI for development only.
 
 ---
 
@@ -461,8 +511,8 @@ Test layout:
 | File | Covers |
 |---|---|
 | `tests/test_validation.py` | domain / IPv4 / IPv6 / IDNA validation, restricted ranges, metadata block, allowlist semantics |
-| `tests/test_db.py` | migration to head `0002`, 22 tables, idempotent upgrade, pre-migration backup, backup/list/retention, restore roundtrip + safety copy, invalid restore rejection, FK enforcement |
-| `tests/test_api.py` | health, meta, dashboard aggregates, scan lifecycle, invalid requests (422 codes), allowlist flow, active authorization, audit, secret masking, settings validation, reports download + traversal block, Host/Origin protections, security headers, rate limit, SPA fallback |
+| `tests/test_db.py` | migration to head `0003`, 30 tables, idempotent upgrade, pre-migration backup, backup/list/retention, restore roundtrip + safety copy, invalid restore rejection, FK enforcement |
+| `tests/test_api.py` | authenticated health/meta, dashboard aggregates, scan lifecycle, invalid requests (422 codes), allowlist flow, active authorization, audit, secret masking, settings validation, report DB-ID download, Host/Origin/CSRF protections, security headers, rate limit, SPA fallback |
 | `tests/test_orchestrator.py` | module failure isolation, timeout, all-failed scan, evidence/findings, cancel running/queued, restart reconciliation, concurrency semaphore, profile resolution |
 | `tests/test_launcher.py` | real backend subprocess: start/status/stop/restart, duplicate-instance protection, stale PID cleanup, foreign PID safety, port fallback/strict port, browser opens only after health (+ no duplicate tab, `--no-browser`), scan/scans/reports/tools/update CLI, db migrate/backup/restore CLI |
 | `tests/test_install.py` | `fetch_testssl.sh` checksum verify/mismatch/skip + pinned hash consistency, full prefix install (copy, venv, DB init, launcher, start, scan, backup) and uninstall (preserve vs `--purge`), non-ReconX launcher protection |
@@ -485,6 +535,8 @@ Test layout:
 | `tests/test_intel_p6_api.py` | `/api/intel/ports` + `/api/intel/related` latest-per-target semantics and filters, results serializers, dashboard `open_ports` / `related_assets`, graph port/related + CDN/WAF/technology/certificate enrichment |
 | `tests/test_reporting.py` | full bundle generation (all formats, manifest SHA-256 verification, evidence jsonl/index, 22 HTML sections incl. Security headers, results.json structure, CSV row counts, XLSX sheets incl. Security Headers, format subset, PDF failure warning, regeneration cleanup, validation errors, real WeasyPrint PDF render, sanitize/CSV helpers) |
 | `tests/test_security_headers.py` | nine-header rules (missing/weak/correct/not_assessed/error), context-sensitive HSTS/XFO/COEP, oversized/malformed values, runner (HTTPS/HTTP separate, reuse of http_probe evidence, multiple hosts + subdomains, error rows, all-weak/all-valid configs, duplicate DB/finding prevention), results/intel APIs, reports (HTML/PDF/JSON/CSV/XLSX/evidence/manifest), HTML escaping, comparison (changed + not_comparable), safety (pinned-IP + SNI, private/loopback/metadata blocking, out-of-scope redirects, no HTTP redirect following, timeout + oversized response bounds), 0001→0002 history-preserving migration, built frontend asset check |
+| `tests/test_phase9_security.py` | Phase 9 security suite: exhaustive registered-route inventory (every path/method classified and tested unauthenticated + wrong-method, public exceptions), scrypt config validation/defaults/custom/invalid/hash compatibility/invalid hashes, login/rate-limit/CSRF/session expiry/logout/password-change/disabled user/last-super-admin, explicit session-revocation audit events + audit-failure persistence, cross-client API isolation (scans, reports/downloads, search, intel, dashboard, audit, exports, comparisons), project membership + four-role enforcement, rejected-import audit safety, API-docs default-off, CSRF/Origin, composite-FK/non-null/immutability, worker immutable context + substitution, filesystem permissions/traversal/symlink containment, export/import archive attacks and ID provenance, audit scoping and secret-free logs |
+| `tests/test_phase9_frontend_browser.py` | Automated headless-Chromium browser test: login, workspace A load, deterministic delayed A dashboard response, switch to B, B dashboard + module requests with B headers, delayed A completion rejected (no stale data/marker in B UI) |
 | `tests/test_compare.py` | 14-category diff via mutated fakes (subdomains, DNS, IP ASN org, technologies added/removed/version, WAF toggle, TLS expired + newly_expired, HTTP header add, findings), ports + related-asset diffs, self-compare zeros, different-target 422 + missing 404 + unfinished 409 |
 
 All tests run fully offline: autouse fixtures in `conftest.py` replace RDAP, DNS, subdomain
@@ -512,7 +564,7 @@ sparse/dense `reconx status`, installer runs.
 
 ---
 
-## Known limitations (Phase 8)
+## Known limitations (Phase 9)
 
 * Registered modules (14): `scope_check`, `domain_intel`, `dns_intel`,
   `subdomain_discovery`, `ip_intel`, `http_analysis`, `security_headers`,
@@ -554,8 +606,30 @@ sparse/dense `reconx status`, installer runs.
 * Comparison: requires both scans completed and the same target; diffs are computed from
   stored rows — live DNS TTL rotation legitimately appears as changed DNS records.
 * Git history is local; no cloud/API keys required; optional `api.ipinfo_token` only
-  enriches IP rows. `reconx db *` CLI operations target SQLite. The dashboard is
-  unauthenticated by design and must stay bound to loopback.
+  enriches IP rows. `reconx db *` CLI operations target SQLite.
+* **Phase 9 live migration (completed 2026-12-22):** the live
+  `~/.local/share/reconx/reconx.db` is now revision `0003` (v0.9.0), backed up before
+  migration at
+  `~/.local/share/reconx/backups/reconx-20261222-153406-phase9-pre-live-migration.db`
+  (SHA-256 `7593240c49d774bfb53aeae61ad71f873b490d7090dde26460fd77cf74da18ff`,
+  verified). Historical records were preserved and assigned to the legacy workspace; the
+  pre-existing report DB/file drift (87 rows vs 85 files) is intentionally preserved.
+  Legacy pre-isolation scans need manual reassignment; no ownership was inferred from
+  domains/targets. Validation test workspaces `Phase 9 Validation Client A/B` (ids 2/3)
+  are retained clearly labelled with disabled test users; first Super Admin credential is
+  stored mode 600 at `~/reconx-backups/phase9-live-superadmin-20261222T153552Z.json`
+  (change after handover). See `docs/PHASE-9-ACCEPTANCE.md` §9 for full migration evidence.
+* Login rate limiting is in-process (single loopback server) and resets on restart; session
+  TTLs default to 720 min absolute / 30 min idle and are configurable with
+  `RECONX_SESSION_ABSOLUTE_MINUTES` / `RECONX_SESSION_IDLE_MINUTES`. CLI sessions are
+  stored in a mode-600 config file (`cli-session.json`) and are bearer credentials.
+* Frontend verification is TypeScript (`tsc --noEmit`), production build, browser
+  acceptance and the automated headless-Chromium workspace-switch stale-response test
+  (`backend/tests/test_phase9_frontend_browser.py` + `frontend/tests/workspace_switch_browser.mjs`;
+  no standalone JS unit-test framework in this repo); backend isolation/RBAC/import-export
+  enforcement is covered by direct API/database tests.
+* Report regeneration replaces files for a scan but retains existing report DB rows for
+  that scan; use the latest listing entries or clean stale rows during maintenance.
 
 ## Roadmap
 
@@ -569,3 +643,4 @@ sparse/dense `reconx status`, installer runs.
 | 6 | Authorized port/service discovery (naabu + nmap), related assets (DNS/RDAP/CDN/TLS/ASN derived), Related Assets page, evidence-only graph enrichment | ✅ done (v0.6.0) | next |
 | 7 | Report bundles (HTML/PDF/JSON/CSV/XLSX + evidence folder + manifest), scan comparison, Reports + Scan Comparison pages, final acceptance | ✅ done (v0.7.0) |
 | 8 | Security Headers assessment module (9 headers, HTTPS+HTTP, evidence/findings), Security Headers dashboard tab, reports + comparison integration, tests and acceptance | ✅ implemented (v0.8.0) |
+| 9 | Multi-client isolation, authentication, sessions/CSRF, RBAC, admin UI, client storage, scoped APIs, immutable worker context, secure export/import | ✅ implemented and live DB migrated 0002→0003 (v0.9.0, 2026-12-22) |

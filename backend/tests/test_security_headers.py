@@ -453,11 +453,12 @@ def test_security_headers_reports_all_formats(client):
     assert {"report.html", "results.json", "report.xlsx", "security_headers.csv",
             "report.pdf", "manifest.json", "evidence.jsonl", "index.csv"} <= names
 
-    root = reporting.reports_dir() / "example.com" / f"scan-{sid:03d}"
+    from reconx.core.storage import client_reports_dir
+    root = client_reports_dir(client._reconx_auth["client_id"]) / "example.com" / f"scan-{sid:03d}"
     data = json.loads((root / "results.json").read_text())
     assert len(data["results"]["security_headers"]) == 18
     assert data["counts"]["security_headers"] == 18
-    assert data["meta"]["version"] == __version__ == "0.8.0" and data["meta"]["phase"] == PHASE == 8
+    assert data["meta"]["version"] == __version__ == "0.9.0" and data["meta"]["phase"] == PHASE == 9
     manifest = json.loads((root / "manifest.json").read_text())
     mfiles = {f["path"]: f for f in manifest["files"]}
     assert manifest["file_count"] == len(manifest["files"])
@@ -505,7 +506,8 @@ def test_report_html_escapes_security_header_values(client, monkeypatch):
     scan = start_active(client, ["security_headers"])
     r = client.post(f"/api/scans/{scan['id']}/reports", json={"formats": ["html"]})
     assert r.status_code == 201
-    html = (reporting.reports_dir() / "example.com" / f"scan-{scan['id']:03d}" / "report.html").read_text()
+    from reconx.core.storage import client_reports_dir
+    html = (client_reports_dir(client._reconx_auth["client_id"]) / "example.com" / f"scan-{scan['id']:03d}" / "report.html").read_text()
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
 
@@ -709,43 +711,54 @@ def test_security_headers_live_probe_blocks_real_loopback_resolver(monkeypatch):
 
 
 def test_migration_from_v070_preserves_scan_report_and_evidence_history(app_env):
+    from datetime import datetime, timezone
+
     from alembic import command
     from sqlalchemy import text
 
-    from reconx.db.base import make_engine, make_session_factory
+    from reconx.core.storage import client_reports_dir
+    from reconx.db.base import make_engine
     from reconx.db.migrate import alembic_config, upgrade
-    from reconx.db.models import Evidence, Finding, Report, Scan, Target
     from reconx.paths import backups_dir, ensure_data_dirs
 
     ensure_data_dirs()
     command.upgrade(alembic_config(), "0001")
+    now = datetime.now(timezone.utc)
     engine = make_engine()
     try:
-        sf = make_session_factory(engine)
-        with sf() as db:
-            t = Target(kind="domain", value="legacy.example")
-            db.add(t)
-            db.flush()
-            scan = Scan(target_id=t.id, target_value="legacy.example", target_kind="domain",
-                        profile="quick_recon", mode="passive", status="completed",
-                        authorized=False, requested_by="cli")
-            db.add(scan)
-            db.flush()
-            ev = Evidence(scan_id=scan.id, module="scope_check", kind="target_validation",
-                          source="reconx.validation", note="legacy evidence", payload_json={"old": True})
-            db.add(ev)
-            db.flush()
-            db.add(Finding(scan_id=scan.id, module="scope_check", title="legacy finding",
-                           severity="info", classification="informational", evidence_id=ev.id))
-            db.add(Report(scan_id=scan.id, format="html", path="legacy/scan-001/report.html",
-                          size_bytes=123, status="generated"))
-            db.commit()
-            scan_id, ev_id = scan.id, ev.id
+        with engine.begin() as con:
+            r = con.execute(text("INSERT INTO targets (kind, value, created_at) VALUES (:k, :v, :c)"),
+                            {"k": "domain", "v": "legacy.example", "c": now})
+            tid = r.lastrowid
+            r = con.execute(text(
+                "INSERT INTO scans (target_id, target_value, target_kind, profile, mode, status, "
+                "authorized, requested_by, cancel_requested, created_at) "
+                "VALUES (:tid, 'legacy.example', 'domain', 'quick_recon', 'passive', 'completed', 0, 'cli', 0, :c)"),
+                {"tid": tid, "c": now})
+            scan_id = r.lastrowid
+            r = con.execute(text(
+                "INSERT INTO evidence (scan_id, module, kind, source, note, payload_json, created_at) "
+                "VALUES (:sid, 'scope_check', 'target_validation', 'reconx.validation', 'legacy evidence', "
+                "'{\"old\": true}', :c)"), {"sid": scan_id, "c": now})
+            ev_id = r.lastrowid
+            con.execute(text(
+                "INSERT INTO findings (scan_id, module, title, severity, classification, confidence, "
+                "evidence_id, created_at) VALUES (:sid, 'scope_check', 'legacy finding', 'info', "
+                "'informational', 'low', :ev, :c)"), {"sid": scan_id, "ev": ev_id, "c": now})
+            con.execute(text(
+                "INSERT INTO reports (scan_id, format, path, size_bytes, status, created_at) "
+                "VALUES (:sid, 'html', 'legacy.example/scan-001/report.html', 123, 'generated', :c)"),
+                {"sid": scan_id, "c": now})
     finally:
         engine.dispose()
 
+    old_report = app_env["data"] / "reports" / "legacy.example" / "scan-001" / "report.html"
+    old_report.parent.mkdir(parents=True, exist_ok=True)
+    old_report.write_text("<h1>legacy report</h1>")
+    old_sha = __import__("hashlib").sha256(old_report.read_bytes()).hexdigest()
+
     res = upgrade()
-    assert res["from"] == "0001" and res["to"] == "0002" and res["head"] == "0002"
+    assert res["from"] == "0001" and res["to"] == "0003" and res["head"] == "0003"
     assert res["backup"] and Path(res["backup"]).is_file()
     assert list(backups_dir().glob("reconx-*-pre-migrate.db"))
     engine = make_engine()
@@ -757,9 +770,26 @@ def test_migration_from_v070_preserves_scan_report_and_evidence_history(app_env)
             assert con.execute(text("SELECT COUNT(*) FROM reports WHERE scan_id = :id"), {"id": scan_id}).scalar() == 1
             assert con.execute(text("SELECT note FROM evidence WHERE id = :id"), {"id": ev_id}).scalar() == "legacy evidence"
             assert con.execute(text("SELECT COUNT(*) FROM findings WHERE scan_id = :id"), {"id": scan_id}).scalar() == 1
+            legacy = con.execute(text(
+                "SELECT c.id, c.name, c.is_legacy, p.name, p.id FROM clients c JOIN projects p "
+                "ON p.client_id = c.id WHERE c.slug = 'legacy-unassigned'")).first()
+            assert legacy is not None
+            assert legacy[1] == "Legacy Workspace — Unassigned" and bool(legacy[2]) is True
+            assert legacy[3] == "Unassigned Legacy Scans"
+            cid, pid = legacy[0], legacy[4]
+            for table in ("scans", "evidence", "findings", "reports", "targets"):
+                row = con.execute(text(
+                    f"SELECT COUNT(*) FROM {table} WHERE client_id = :c AND project_id = :p"),
+                    {"c": cid, "p": pid}).scalar()
+                assert row >= 1, table
             tables = {r[0] for r in con.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-            assert "security_headers" in tables
-            assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+            assert "security_headers" in tables and "clients" in tables and "users" in tables
+            assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
+            assert old_report.is_file()  # original file preserved
+            copied = client_reports_dir(cid) / "legacy.example" / "scan-001" / "report.html"
+            assert copied.is_file()
+            import hashlib
+            assert hashlib.sha256(copied.read_bytes()).hexdigest() == old_sha
     finally:
         engine.dispose()
 

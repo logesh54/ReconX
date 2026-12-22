@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from ..deps import get_auth
 
 from ... import PHASE, __version__
 from ...core.profiles import PROFILES
@@ -13,7 +15,7 @@ router = APIRouter(tags=["system"])
 
 
 @router.get("/meta")
-def meta(refresh_tools: bool = False) -> dict:
+def meta(refresh_tools: bool = False, auth=Depends(get_auth)) -> dict:
     modules = [
         {
             "name": s.name,

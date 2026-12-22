@@ -322,7 +322,8 @@ def test_report_escapes_html_neutralises_formulas_and_blocks_traversal(client, a
     generated = gen.json()["files"]
     assert len(generated) == len({f["rel_path"] for f in generated})
     assert sum(1 for f in generated if f["name"] == "manifest.json") == 1
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    from reconx.core.storage import client_reports_dir
+    root = client_reports_dir(client._reconx_auth["client_id"]) / "example.com" / f"scan-{sid:03d}"
     manifest = json.loads((root / "manifest.json").read_text())
     assert {f["path"] for f in manifest["files"]} == {f["rel_path"].split(f"example.com/scan-{sid:03d}/", 1)[1]
                                                       for f in generated if f["name"] != "manifest.json"}
@@ -371,7 +372,8 @@ def test_configured_ipinfo_token_masked_and_not_leaked(client, app_env):
 
     gen = client.post(f"/api/scans/{sid}/reports")
     assert gen.status_code == 201, gen.text
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    from reconx.core.storage import client_reports_dir
+    root = client_reports_dir(client._reconx_auth["client_id"]) / "example.com" / f"scan-{sid:03d}"
     for path in root.rglob("*"):
         if path.is_file() and path.suffix in (".html", ".json", ".csv", ".jsonl", ".txt"):
             assert token not in path.read_text(encoding="utf-8", errors="replace"), path

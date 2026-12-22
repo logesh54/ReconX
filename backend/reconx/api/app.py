@@ -10,6 +10,7 @@ Security defaults:
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import time
@@ -28,13 +29,24 @@ from urllib.parse import urlsplit
 from .. import APP_NAME, __version__
 from ..config import AppConfig, load_config
 from ..core import settings as settings_mod
+from ..core.auth import (
+    CSRF_HEADER,
+    PREAUTH_COOKIE,
+    SESSION_COOKIE,
+    AuthError,
+    LoginRateLimiter,
+    csrf_matches,
+    lookup_session,
+)
 from ..core.orchestrator import Orchestrator
 from ..db.base import make_engine, make_session_factory
 from ..db.migrate import upgrade
 from ..logging_setup import setup_logging
 from ..paths import ensure_data_dirs, frontend_dist
+from .routes import admin as admin_routes
 from .routes import audit as audit_routes
-from .routes import dashboard, health, intel, meta, reports, scans
+from .routes import auth as auth_routes
+from .routes import dashboard, health, intel, meta, reports, scans, search, transfers
 from .routes import settings as settings_routes
 
 log = logging.getLogger("reconx.api")
@@ -56,6 +68,12 @@ def _hostname_of(host_header: str) -> str:
     return h.rsplit(":", 1)[0] if ":" in h else h
 
 
+def _api_docs_enabled(enable_api_docs: bool | None) -> bool:
+    if enable_api_docs is not None:
+        return bool(enable_api_docs)
+    return os.environ.get("RECONX_ENABLE_API_DOCS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def create_app(
     *,
     config: AppConfig | None = None,
@@ -63,6 +81,7 @@ def create_app(
     auto_migrate: bool = True,
     mutation_rate_limit: int | None = None,
     instance_id: str | None = None,
+    enable_api_docs: bool | None = None,
 ) -> FastAPI:
     cfg = config or load_config()
     # The launcher passes RECONX_INSTANCE_ID so /api/health proves "this process is
@@ -92,6 +111,7 @@ def create_app(
         orch = Orchestrator(sf, max_concurrency=int(s.get("scan.max_concurrent_scans", 2)))
         recovered = await orch.startup()
         app.state.orchestrator = orch
+        app.state.login_limiter = LoginRateLimiter()
         app.state.started_at = time.time()
         log.info(
             "ReconX %s started pid=%s instance=%s mutation_rate_limit=%s recovered_scans=%s",
@@ -104,14 +124,15 @@ def create_app(
             engine.dispose()
             log.info("ReconX stopped pid=%s", os.getpid())
 
+    docs_enabled = _api_docs_enabled(enable_api_docs)
     app = FastAPI(
         title="ReconX",
         version=__version__,
         description="Local domain & IP intelligence reconnaissance platform",
         lifespan=lifespan,
-        docs_url="/api/docs",
+        docs_url="/api/docs" if docs_enabled else None,
         redoc_url=None,
-        openapi_url="/api/openapi.json",
+        openapi_url="/api/openapi.json" if docs_enabled else None,
     )
     app.state.instance_id = inst
     app.state._rate_limit_override = mutation_rate_limit
@@ -119,7 +140,7 @@ def create_app(
     if allowed_hosts is not None:
         allow_hosts = {h.lower() for h in allowed_hosts}
     else:
-        # Loopback-only by design: the dashboard is unauthenticated.
+        # Loopback-only by default; the dashboard requires authentication.
         allow_hosts = set(LOCAL_HOSTNAMES)
     origin_hosts = {h.strip("[]") for h in allow_hosts}
     buckets: dict[str, deque[float]] = {}
@@ -163,6 +184,44 @@ def create_app(
                                         "message": f"Too many write requests (limit {limit}/minute)."}},
                 )
             dq.append(now)
+            # Central CSRF validation for every mutating API request.
+            path = request.url.path
+            if path.startswith("/api/"):
+                if path == "/api/auth/login":
+                    c = request.cookies.get(PREAUTH_COOKIE)
+                    h = request.headers.get(CSRF_HEADER)
+                    if not c or not h or not hmac.compare_digest(c, h):
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": {"code": "invalid_csrf",
+                                                "message": "CSRF validation failed."}},
+                        )
+                else:
+                    raw = request.cookies.get(SESSION_COOKIE)
+                    if not raw:
+                        return JSONResponse(
+                            status_code=401,
+                            content={"detail": {"code": "authentication_required",
+                                                "message": "Authentication is required."}},
+                        )
+                    sf = getattr(request.app.state, "session_factory", None)
+                    if sf is None:
+                        return JSONResponse(status_code=503, content={"detail": {"code": "not_ready", "message": "Service not ready."}})
+                    with sf() as sdb:
+                        found = lookup_session(sdb, raw, touch=False)
+                        if found is None:
+                            return JSONResponse(
+                                status_code=401,
+                                content={"detail": {"code": "authentication_required",
+                                                    "message": "Authentication is required."}},
+                            )
+                        _user, srow = found
+                        if not csrf_matches(srow, request.headers.get(CSRF_HEADER)):
+                            return JSONResponse(
+                                status_code=403,
+                                content={"detail": {"code": "invalid_csrf",
+                                                    "message": "CSRF validation failed."}},
+                            )
 
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -173,6 +232,11 @@ def create_app(
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+    @app.exception_handler(AuthError)
+    async def _auth_error_handler(request: Request, exc: AuthError):
+        return JSONResponse(status_code=exc.status_code,
+                            content={"detail": {"code": exc.code, "message": exc.message}})
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(request: Request, exc: RequestValidationError):
@@ -186,8 +250,9 @@ def create_app(
                                 "message": f"{loc}: {msg}" if loc else msg}},
         )
 
-    for r in (health.router, meta.router, dashboard.router, intel.router, scans.router,
-              settings_routes.router, audit_routes.router, reports.router):
+    for r in (health.router, auth_routes.router, meta.router, dashboard.router, intel.router,
+              scans.router, settings_routes.router, audit_routes.router, reports.router,
+              admin_routes.router, search.router, transfers.router):
         app.include_router(r, prefix="/api")
 
     # ---- static frontend (SPA) ----

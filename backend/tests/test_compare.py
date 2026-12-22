@@ -279,7 +279,9 @@ def test_compare_requires_completed_scans(client):
         base = db.get(Scan, s["id"])
         pending = Scan(target_id=base.target_id, target_value="example.com", target_kind="domain",
                        profile="quick_recon", mode="passive", status="running",
-                       requested_by="web", authorized=False)
+                       requested_by="web", authorized=False,
+                       client_id=base.client_id, project_id=base.project_id,
+                       created_by_user_id=base.created_by_user_id)
         db.add(pending)
         db.commit()
         pid = pending.id

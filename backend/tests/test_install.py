@@ -32,14 +32,17 @@ def free_port() -> int:
     return port
 
 
-def run(cmd: list[str], *, env: dict | None = None, cwd: str | None = None, timeout: int = 600):
-    return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+def run(cmd: list[str], *, env: dict | None = None, cwd: str | None = None, timeout: int = 600,
+        input_text: str | None = None):
+    return subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                          input=input_text)
 
 
 def clean_env(tmp_path: Path, **extra) -> dict:
     env = os.environ.copy()
     for k in ("RECONX_HOME", "RECONX_PYTHON", "RECONX_PORT", "RECONX_HOST", "RECONX_DATABASE_URL",
-              "RECONX_INSTANCE_ID", "RECONX_BROWSER", "RECONX_TESTSSL", "RECONX_TOOL_DIRS"):
+              "RECONX_INSTANCE_ID", "RECONX_BROWSER", "RECONX_TESTSSL", "RECONX_TOOL_DIRS",
+              "RECONX_DATA_DIR", "RECONX_CONFIG_DIR"):
         env.pop(k, None)
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
@@ -155,7 +158,7 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
 
     con = sqlite3.connect(data / "reconx.db")
     try:
-        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0002"
+        assert con.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0003"
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"scans", "scan_modules", "targets", "application_settings"} <= tables
     finally:
@@ -184,6 +187,14 @@ def test_installer_prefix_install_start_and_uninstall(tmp_path):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
             html = r.read().decode(errors="replace")
         assert "<div id=\"root\">" in html and "ReconX" in html
+        # installed launcher: bootstrap the first Super Admin and log in interactively
+        pw = "-".join(("Install", "Guard", "Pass", "123!"))
+        ini = run([str(wrapper), "auth", "init", "--username", "admin"], env=env, timeout=90,
+                  input_text=f"{pw}\n{pw}\n")
+        assert ini.returncode == 0, ini.stdout + ini.stderr
+        lg = run([str(wrapper), "auth", "login", "--username", "admin"], env=env, timeout=60,
+                 input_text=f"{pw}\n")
+        assert lg.returncode == 0, lg.stdout + lg.stderr
         # installed launcher can run a scan end-to-end
         sc = run([str(wrapper), "scan", "example.com", "--wait"], env=env, timeout=60)
         assert sc.returncode == 0 and "completed" in sc.stdout
@@ -245,7 +256,7 @@ def test_installer_plain_clone_auto_user_install_without_node(tmp_path):
     assert (tmp_path / "xdg-data" / "reconx" / "reconx.db").is_file()
     assert (tmp_path / "xdg-config" / "reconx" / "config.toml").is_file()
     v = run([str(wrapper), "--version"], env=env, cwd=str(tmp_path))
-    assert v.returncode == 0 and "0.8.0" in v.stdout
+    assert v.returncode == 0 and "0.9.0" in v.stdout
 
 
 @pytest.mark.slow

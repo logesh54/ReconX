@@ -62,8 +62,11 @@ class ModuleContext:
         self,
         *,
         scan_id: int,
-        module_name: str,
-        target: TargetInfo,
+        client_id: int | None = None,
+        project_id: int | None = None,
+        initiated_by_user_id: int | None = None,
+        module_name: str = "",
+        target: TargetInfo | None = None,
         mode: str,
         profile: str,
         authorized: bool,
@@ -72,6 +75,9 @@ class ModuleContext:
         log_sink: Callable[[int, str, str, str], None] | None = None,
     ) -> None:
         self.scan_id = scan_id
+        self.client_id = client_id
+        self.project_id = project_id
+        self.initiated_by_user_id = initiated_by_user_id
         self.module_name = module_name
         self.target = target
         self.mode = mode
@@ -99,6 +105,8 @@ class ModuleContext:
         """Persist raw evidence and return its id (flushed so ids are usable)."""
         ev = Evidence(
             scan_id=self.scan_id,
+            client_id=self.client_id,
+            project_id=self.project_id,
             module=self.module_name,
             kind=kind,
             source=source,
@@ -136,6 +144,8 @@ class ModuleContext:
             raise ValueError(f"invalid classification: {classification}")
         f = Finding(
             scan_id=self.scan_id,
+            client_id=self.client_id,
+            project_id=self.project_id,
             module=self.module_name,
             title=title[:200],
             description=description,

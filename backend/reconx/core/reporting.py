@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,7 @@ from ..db.models import (CdnDetection, DnsRecord, Domain, EmailSecurity, Evidenc
                          AsnInformation, OpenPort, RelatedAsset, Report, Scan, SecurityHeader, Subdomain,
                          Technology, TlsCertificate, WafDetection, utcnow)
 from ..paths import reports_dir
+from .storage import client_reports_dir
 from .tools import tools_summary
 
 log = logging.getLogger("reconx.reporting")
@@ -324,9 +326,12 @@ def _sha256(blob: bytes) -> str:
 
 
 # --------------------------------------------------------------------------- generation
-def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = None) -> dict[str, Any]:
+def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = None,
+                    client_id: int | None = None, project_id: int | None = None) -> dict[str, Any]:
     scan = db.get(Scan, scan_id)
     if scan is None:
+        raise ReportError("scan_not_found", f"Scan {scan_id} not found.", 404)
+    if client_id is not None and (scan.client_id != int(client_id) or scan.project_id != int(project_id or 0)):
         raise ReportError("scan_not_found", f"Scan {scan_id} not found.", 404)
     if scan.status != "completed":
         raise ReportError("scan_not_completed",
@@ -342,12 +347,23 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
         chosen = list(FORMATS)
 
     data = build_report_data(db, scan)
-    root = reports_dir()
+    # Client-specific storage: <data>/clients/<client_id>/reports/<target>/scan-NNN
+    root = client_reports_dir(scan.client_id)
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
     out_dir = root / sanitize_target(scan.target_value) / f"scan-{scan_id:03d}"
     if out_dir.exists():
         # regenerate this scan's directory from a clean state
         shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
+    for d in (out_dir.parent, out_dir):
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
     warnings: list[str] = []
     generated_at = utcnow()
     written: list[Path] = []
@@ -355,10 +371,18 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
     def write_file(name: str, blob: bytes | str) -> Path:
         path = out_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
         if isinstance(blob, str):
             path.write_text(blob, encoding="utf-8")
         else:
             path.write_bytes(blob)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
         written.append(path)
         return path
 
@@ -419,17 +443,22 @@ def generate_report(db: Session, scan_id: int, *, formats: list[str] | None = No
         fmt = path.suffix.lstrip(".").lower() or "file"
         if fmt == "jsonl":
             fmt = "jsonl"
-        db.add(Report(scan_id=scan_id, format=fmt[:16], path=rel, size_bytes=size,
-                      status="generated", generated_at=generated_at))
-        files_out.append({"format": fmt, "name": path.name, "rel_path": rel, "size_bytes": size,
-                          "sha256": _sha256(path.read_bytes())})
+        rrow = Report(client_id=scan.client_id, project_id=scan.project_id,
+                      scan_id=scan_id, format=fmt[:16], path=rel, size_bytes=size,
+                      status="generated", generated_at=generated_at)
+        db.add(rrow)
+        db.flush()
+        files_out.append({"report_id": rrow.id, "format": fmt, "name": path.name,
+                          "rel_path": rel, "size_bytes": size,
+                          "sha256": _sha256(path.read_bytes()),
+                          "download_url": f"/api/reports/{rrow.id}/download"})
     db.commit()
 
     return {
         "scan_id": scan_id, "target": scan.target_value, "generated_at": iso(generated_at),
         "directory": out_dir.relative_to(root).as_posix(), "formats": chosen,
         "pdf_generated": pdf_ok, "warnings": warnings, "files": files_out,
-        "download_base": "/api/reports/file?path=",
+        "download_base": "/api/reports/",
     }
 
 

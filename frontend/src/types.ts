@@ -1,5 +1,110 @@
 export type ScanStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name: string;
+  is_super_admin: boolean;
+}
+
+export interface WorkspaceProject {
+  project_id: number;
+  project_name: string;
+}
+
+export interface WorkspaceClient {
+  client_id: number;
+  client_name: string;
+  role: string;
+  role_label: string;
+  projects: WorkspaceProject[];
+}
+
+export interface AuthPayload {
+  user: AuthUser;
+  csrf_token: string;
+  workspaces: { clients: WorkspaceClient[] };
+}
+
+export interface AuthStatus {
+  needs_setup: boolean;
+  csrf_token: string;
+}
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  display_name: string;
+  is_super_admin: boolean;
+  is_active: boolean;
+  is_system: boolean;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+
+export interface AdminClient {
+  id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+  is_legacy: boolean;
+  created_at: string | null;
+}
+
+export interface AdminProject {
+  id: number;
+  client_id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+  is_legacy: boolean;
+  created_at: string | null;
+}
+
+export interface ClientMembershipRow {
+  id: number;
+  user_id: number;
+  username: string | null;
+  display_name: string | null;
+  role: string;
+  role_label: string;
+  created_at: string | null;
+}
+
+export interface ProjectMembershipRow {
+  id: number;
+  user_id: number;
+  username: string | null;
+  display_name: string | null;
+  client_role: string | null;
+  created_at: string | null;
+}
+
+export interface ExportItem {
+  id: number;
+  client_id: number;
+  project_id: number;
+  scan_ids: number[];
+  filename: string;
+  format: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string | null;
+  download_url: string;
+}
+
+export interface ImportResult {
+  imported: boolean;
+  source_client_id: number;
+  source_project_id: number;
+  client_id: number;
+  project_id: number;
+  scan_ids: number[];
+  original_scan_ids: number[];
+  rows: number;
+  imported_at: string;
+}
+
 export interface ScanModule {
   id: number;
   name: string;
@@ -191,6 +296,10 @@ export interface AuditItem {
   object_id: string | null;
   detail: Record<string, unknown> | null;
   client: string | null;
+  user_id?: number | null;
+  client_id?: number | null;
+  project_id?: number | null;
+  outcome?: string | null;
 }
 
 export interface EvidenceRow {
@@ -573,24 +682,30 @@ export interface ScanGraph {
 }
 
 export interface ReportFile {
+  id: number;
+  format: string;
   name: string;
   rel_path: string;
   size_bytes: number;
-  modified_at: string | null;
+  generated_at: string | null;
+  status: string;
+  download_url: string;
 }
 
 export interface ReportGroup {
+  scan_id: number;
   target: string;
-  scan: string;
   files: ReportFile[];
 }
 
 export interface ReportGeneratedFile {
+  report_id: number;
   format: string;
   name: string;
   rel_path: string;
   size_bytes: number;
   sha256: string;
+  download_url: string;
 }
 
 export interface ReportGenerateResult {

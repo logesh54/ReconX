@@ -12,9 +12,9 @@ from openpyxl import load_workbook
 
 from conftest import REAL_REPORT_RENDER_PDF
 
-from reconx import __version__
+from reconx import PHASE, __version__
 from reconx.core import reporting
-from reconx.paths import reports_dir
+from reconx.core.storage import client_reports_dir
 
 
 def wait_scan(client, scan_id: int, timeout: float = 30.0) -> dict:
@@ -42,8 +42,17 @@ def run_passive_chain(client, target: str = "example.com") -> dict:
     return scan
 
 
+def _reports_root(client) -> Path:
+    return client_reports_dir(client._reconx_auth["client_id"])
+
+
 def download(client, rel_path: str):
-    return client.get("/api/reports/file", params={"path": rel_path})
+    listing = client.get("/api/reports").json()
+    for group in listing.get("items", []):
+        for f in group["files"]:
+            if f["rel_path"] == rel_path:
+                return client.get(f"/api/reports/{f['id']}/download")
+    return client.get("/api/reports/999999/download")
 
 
 def test_generate_full_bundle(client):
@@ -60,12 +69,12 @@ def test_generate_full_bundle(client):
     assert {"report.html", "report.pdf", "results.json", "report.xlsx", "subdomains.csv", "dns.csv",
             "findings.csv", "open_ports.csv", "evidence.jsonl", "index.csv", "manifest.json"} <= names
     for f in out["files"]:
-        path = reports_dir() / f["rel_path"]
+        path = _reports_root(client) / f["rel_path"]
         assert path.is_file(), f["rel_path"]
         assert path.stat().st_size == f["size_bytes"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == f["sha256"]
 
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    root = _reports_root(client) / "example.com" / f"scan-{sid:03d}"
     manifest = json.loads((root / "manifest.json").read_text())
     assert manifest["scan_id"] == sid and manifest["target"] == "example.com"
     assert manifest["version"] == __version__ and manifest["warnings"] == []
@@ -82,7 +91,7 @@ def test_generate_full_bundle(client):
     assert html.status_code == 200
     text = html.text
     assert "<title>Reconnaissance Report — example.com</title>" in text
-    assert "ReconX 0.8.0" in text and "Phase 8" in text
+    assert f"ReconX {__version__}" in text and f"Phase {PHASE}" in text
     for heading in ("2. Executive summary", "3. Target information", "4. Domain registration information",
                     "5. DNS records", "6. Subdomain inventory", "7. IP intelligence", "8. ASN information",
                     "9. WAF detection", "10. CDN detection", "11. Technology fingerprinting",
@@ -98,7 +107,7 @@ def test_generate_full_bundle(client):
 
     payload = download(client, f"example.com/scan-{sid:03d}/results.json")
     data = json.loads(payload.text)
-    assert data["meta"]["version"] == __version__ and data["meta"]["phase"] == 8
+    assert data["meta"]["version"] == __version__ and data["meta"]["phase"] == PHASE
     assert data["scan"]["id"] == sid and data["target"]["value"] == "example.com"
     assert data["counts"]["subdomains"] == len(res["subdomains"]) > 0
     assert len(data["evidence"]) == len(res["evidence"])
@@ -137,7 +146,7 @@ def test_generate_full_bundle(client):
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
 
     listing = client.get("/api/reports").json()
-    group = next(g for g in listing["items"] if g["target"] == "example.com" and g["scan"] == f"scan-{sid:03d}")
+    group = next(g for g in listing["items"] if g["target"] == "example.com" and g["scan_id"] == sid)
     rels = {f["rel_path"] for f in group["files"]}
     assert f"example.com/scan-{sid:03d}/report.html" in rels
     assert f"example.com/scan-{sid:03d}/evidence/evidence.jsonl" in rels
@@ -157,7 +166,7 @@ def test_generate_formats_subset(client):
     names = {f["name"] for f in out["files"]}
     assert {"results.json", "subdomains.csv", "dns.csv", "evidence.jsonl", "index.csv", "manifest.json"} <= names
     assert "report.html" not in names and "report.pdf" not in names and "report.xlsx" not in names
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    root = _reports_root(client) / "example.com" / f"scan-{sid:03d}"
     assert not (root / "report.html").exists() and (root / "results.json").is_file()
 
 
@@ -176,7 +185,7 @@ def test_generate_pdf_failure_warns_but_keeps_bundle(client, monkeypatch):
     assert out["warnings"] == ["PDF report not generated: WeasyPrint unavailable: no libpango"]
     names = {f["name"] for f in out["files"]}
     assert "report.html" in names and "results.json" in names and "report.pdf" not in names
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    root = _reports_root(client) / "example.com" / f"scan-{sid:03d}"
     assert not (root / "report.pdf").exists() and (root / "report.html").is_file()
     manifest = json.loads((root / "manifest.json").read_text())
     assert manifest["warnings"] == out["warnings"]
@@ -186,7 +195,7 @@ def test_regenerate_replaces_previous_files(client):
     scan = run_passive_chain(client)
     sid = scan["id"]
     client.post(f"/api/scans/{sid}/reports", json={"formats": ["html"]})
-    root = reports_dir() / "example.com" / f"scan-{sid:03d}"
+    root = _reports_root(client) / "example.com" / f"scan-{sid:03d}"
     assert (root / "report.html").is_file()
     r = client.post(f"/api/scans/{sid}/reports", json={"formats": ["json"]})
     assert r.status_code == 201
@@ -202,7 +211,7 @@ def test_report_validation_errors(client):
     r = client.post(f"/api/scans/{sid}/reports", json={"formats": ["docx"]})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_format"
     r2 = client.post("/api/scans/999999/reports")
-    assert r2.status_code == 404 and r2.json()["detail"]["code"] == "scan_not_found"
+    assert r2.status_code == 404 and r2.json()["detail"]["code"] == "not_found"
     # path traversal / missing file are refused
     assert download(client, "../reconx.db").status_code == 404
     assert download(client, "example.com/does-not-exist.html").status_code == 404
@@ -216,7 +225,9 @@ def test_report_only_for_completed_scans(client):
         base = db.get(Scan, done["id"])
         running = Scan(target_id=base.target_id, target_value="pending.test", target_kind="domain",
                        profile="quick_recon", mode="passive", status="running",
-                       requested_by="web", authorized=False)
+                       requested_by="web", authorized=False,
+                       client_id=base.client_id, project_id=base.project_id,
+                       created_by_user_id=base.created_by_user_id)
         db.add(running)
         db.commit()
         rid = running.id

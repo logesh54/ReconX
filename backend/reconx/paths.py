@@ -80,6 +80,10 @@ def reports_dir() -> Path:
     return data_dir() / "reports"
 
 
+def clients_dir() -> Path:
+    return data_dir() / "clients"
+
+
 def backups_dir() -> Path:
     return data_dir() / "backups"
 
@@ -102,7 +106,7 @@ def tools_manifest() -> Path:
 
 def ensure_data_dirs() -> None:
     """Create the mutable data directories and keep them owner-only (contains secrets/reports)."""
-    for d in (data_dir(), logs_dir(), reports_dir(), backups_dir(), run_dir()):
+    for d in (data_dir(), logs_dir(), reports_dir(), backups_dir(), run_dir(), clients_dir()):
         d.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(d, 0o700)
