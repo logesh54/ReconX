@@ -14,7 +14,6 @@ import {
   LayoutDashboard,
   Link2,
   Lock,
-  LogOut,
   Mail,
   Menu,
   PlusCircle,
@@ -88,7 +87,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
 ];
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const {
     clients,
     client,
@@ -260,16 +259,6 @@ export default function Layout() {
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
               <span className="max-w-[140px] truncate">{user?.display_name || user?.username}</span>
             </div>
-            <button
-              type="button"
-              className="btn px-2 py-1 text-[11px]"
-              title="Sign out"
-              onClick={() => void logout()}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
-
             <span
               className={`inline-block h-2 w-2 rounded-full ${
                 offline ? "bg-red-500" : health ? "bg-emerald-400" : "bg-slate-600"

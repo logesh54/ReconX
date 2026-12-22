@@ -185,11 +185,59 @@ def _cli_session() -> dict | None:
     return None
 
 
+def _auto_cli_session(port: int) -> dict | None:
+    """No-login local CLI session: fetch the loopback auto-session and store it mode 600."""
+    url = f"http://127.0.0.1:{port}/api/auth/local-session"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            set_cookies = resp.headers.get_all("Set-Cookie") or []
+    except Exception:
+        return None
+    raw_token = None
+    for header in set_cookies:
+        first = header.split(";", 1)[0].strip()
+        if first.startswith("reconx_session="):
+            raw_token = first.split("=", 1)[1]
+            break
+    if not raw_token or not isinstance(data, dict) or not data.get("csrf_token"):
+        return None
+    user = data.get("user") or {}
+    clients = (data.get("workspaces") or {}).get("clients") or []
+    client_id = project_id = None
+    if clients:
+        client_id = clients[0].get("client_id")
+        projects = clients[0].get("projects") or []
+        if projects:
+            project_id = projects[0].get("project_id")
+    sess = {"session": raw_token, "csrf_token": data["csrf_token"],
+            "username": user.get("username"), "client_id": client_id,
+            "project_id": project_id}
+    try:
+        p = _cli_session_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sess))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return sess
+
+
 def _session_headers(mutating: bool = False, *, required: bool = True) -> dict:
     s = _cli_session()
     if not s:
+        try:
+            state, status = _read_state()
+            if status == "ours" and state and state.get("port"):
+                s = _auto_cli_session(int(state["port"]))
+        except Exception:
+            s = None
+    if not s:
         if required:
-            raise ApiError(401, "CLI is not logged in. Run: reconx auth login --username <name>")
+            raise ApiError(401, "Local ReconX session unavailable. Start ReconX on this host and retry.")
         return {}
     h = {"Cookie": f"reconx_session={s['session']}"}
     if mutating:

@@ -25,7 +25,6 @@ import EmailIntelPage from "./pages/EmailIntelPage";
 import RelatedAssetsIntelPage from "./pages/RelatedAssetsIntelPage";
 import ComparePage from "./pages/ComparePage";
 import NotFound from "./pages/NotFound";
-import LoginPage from "./pages/LoginPage";
 import AccessDenied from "./pages/AccessDenied";
 import AdminPage from "./pages/AdminPage";
 import AccountPage from "./pages/AccountPage";
@@ -126,15 +125,26 @@ function AuthenticatedApp() {
 }
 
 function Root() {
-  const { status } = useAuth();
+  const { status, sessionMessage } = useAuth();
   if (status === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <Spinner label="Checking session…" />
+        <Spinner label="Opening local session…" />
       </div>
     );
   }
-  if (status === "unauthenticated") return <LoginPage />;
+  if (status === "unauthenticated") {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-navy-950 px-4">
+        <div className="card max-w-md p-6 text-center">
+          <h1 className="mb-2 text-base font-semibold text-slate-100">ReconX local access</h1>
+          <p className="text-[13px] leading-relaxed text-slate-400">
+            {sessionMessage ?? "Unable to open the local ReconX session. Run this dashboard on the ReconX host."}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return <AuthenticatedApp />;
 }
 

@@ -25,8 +25,7 @@ SQLite storage with versioned migrations and backups — bound to `127.0.0.1` on
 git clone https://github.com/logesh54/ReconX.git
 cd ReconX
 ./install.sh          # non-root: automatic per-user install; root/sudo: system install
-reconx auth init --username admin   # create the first Super Admin (interactive password)
-reconx                # start backend + open dashboard, then sign in in the browser
+reconx                # start backend + open dashboard (auto-enters local Super Admin)
 ```
 
 If the installer reports that `~/.local/bin` is not in your `PATH`:
@@ -39,23 +38,26 @@ Then use it:
 
 ```bash
 reconx status
-reconx auth login --username admin             # CLI needs a session for workspace APIs
-reconx scan example.com --wait                 # quick_recon: scope_check + RDAP + DNS
+reconx scan example.com --wait                 # CLI auto-opens a local session; no login prompt
 reconx scan example.com -p domain_intelligence --wait
 reconx scan 1.1.1.1 -p ip_intelligence --wait
 reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
 reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
 reconx reports                                       # list generated report bundles (generate via Reports page or POST /api/scans/<id>/reports)
-reconx auth logout                                   # remove the mode-600 CLI session file
 reconx stop
 ```
 
-**Authentication is required for the dashboard and all `/api` routes except `/api/health`
-and the login/status endpoints.** Accounts are created by an administrator (or the first
-Super Admin via `reconx auth init`); there is no public registration. The CLI stores only
-the server-issued session cookie + CSRF token in `~/.config/reconx/cli-session.json`
-(mode 600) for *that host* and user; remove it with `reconx auth logout`. Client/project
-workspaces are selected per session and every permission is re-checked server-side.
+**Localhost auto-session (no login page):** the dashboard automatically enters as the
+local Super Admin for direct loopback requests; the login page/form has been removed.
+On a fresh install the first browser/API local session creates the reserved
+`local-admin` Super Admin if no active Super Admin exists; existing installs auto-enter
+as their first active Super Admin. CLI commands also auto-obtain a local session and
+store only the cookie + CSRF token in `~/.config/reconx/cli-session.json` (mode 600).
+All API authentication, CSRF, sessions, multi-client RBAC and admin APIs remain enforced
+behind the scenes; accounts are still created by administrators (or optionally
+`reconx auth init --username <name>`, `reconx auth login`) and there is no public
+registration. Client/project workspaces are selected per session and every permission
+is re-checked server-side.
 
 **No Node.js/npm is needed for a normal install:** the repository ships a prebuilt
 `frontend/dist`. Use `./install.sh --build-frontend` (or `--user --build-frontend`) only when
@@ -398,16 +400,16 @@ tables: `targets`, `scans`, `scan_modules`, `scan_logs`, `domains`, `dns_records
 
 * Binds `127.0.0.1` by default; non-loopback binding prints a warning (authentication/RBAC
   now exists but loopback binding remains the supported deployment).
-* **Authentication:** scrypt password hashes with per-user random salts (default
-  `N=16384, r=8, p=1, dklen=64`; configurable/validated via `RECONX_SCRYPT_N/_R/_P/_DKLEN`
-  within bounded, memory-capped ranges — 16 MiB minimum, 128 MiB maximum — with the exact
-  parameters stored in every encoded hash so verification survives config changes);
-  server-side sessions store only SHA-256 token hashes; cookie `reconx_session` is HttpOnly,
-  SameSite=Strict, Path=/, Secure over HTTPS; CSRF token header `X-CSRF-Token` required on
-  every mutating API call; login is rate-limited with generic errors; sessions expire
-  (absolute/idle) and are revoked on logout, password change, account disablement and
-  administrative revocation, each producing an explicit audit event
-  (`auth.session_revoked` / `auth.sessions_revoked`).
+* **Authentication / local auto-session:** direct loopback requests use
+  `GET /api/auth/local-session` to auto-enter as the first active Super Admin (creating
+  reserved `local-admin` on a fresh database); non-loopback peers receive `403 local_only`.
+  The dashboard no longer has a login page/form and CLI commands auto-obtain the local
+  session; password-login/session APIs remain available behind the scenes and still
+  enforce HttpOnly SameSite=Strict session cookies, `X-CSRF-Token` CSRF on mutations,
+  rate limits, expiry/revocation and audit events (`auth.session_revoked` /
+  `auth.sessions_revoked`). Password hashing remains scrypt with per-user random salts
+  (default `N=16384, r=8, p=1, dklen=64`; configurable/validated via
+  `RECONX_SCRYPT_N/_R/_P/_DKLEN`, 16–128 MiB memory cap, parameters stored in each hash).
 * **Tenant isolation:** every tenant-owned row carries non-null `client_id`/`project_id`
   with composite foreign keys; APIs resolve the authenticated user's membership and DB
   resource ownership; cross-tenant resource IDs return non-disclosing 404; no global
@@ -536,7 +538,7 @@ Test layout:
 | `tests/test_reporting.py` | full bundle generation (all formats, manifest SHA-256 verification, evidence jsonl/index, 22 HTML sections incl. Security headers, results.json structure, CSV row counts, XLSX sheets incl. Security Headers, format subset, PDF failure warning, regeneration cleanup, validation errors, real WeasyPrint PDF render, sanitize/CSV helpers) |
 | `tests/test_security_headers.py` | nine-header rules (missing/weak/correct/not_assessed/error), context-sensitive HSTS/XFO/COEP, oversized/malformed values, runner (HTTPS/HTTP separate, reuse of http_probe evidence, multiple hosts + subdomains, error rows, all-weak/all-valid configs, duplicate DB/finding prevention), results/intel APIs, reports (HTML/PDF/JSON/CSV/XLSX/evidence/manifest), HTML escaping, comparison (changed + not_comparable), safety (pinned-IP + SNI, private/loopback/metadata blocking, out-of-scope redirects, no HTTP redirect following, timeout + oversized response bounds), 0001→0002 history-preserving migration, built frontend asset check |
 | `tests/test_phase9_security.py` | Phase 9 security suite: exhaustive registered-route inventory (every path/method classified and tested unauthenticated + wrong-method, public exceptions), scrypt config validation/defaults/custom/invalid/hash compatibility/invalid hashes, login/rate-limit/CSRF/session expiry/logout/password-change/disabled user/last-super-admin, explicit session-revocation audit events + audit-failure persistence, cross-client API isolation (scans, reports/downloads, search, intel, dashboard, audit, exports, comparisons), project membership + four-role enforcement, rejected-import audit safety, API-docs default-off, CSRF/Origin, composite-FK/non-null/immutability, worker immutable context + substitution, filesystem permissions/traversal/symlink containment, export/import archive attacks and ID provenance, audit scoping and secret-free logs |
-| `tests/test_phase9_frontend_browser.py` | Automated headless-Chromium browser test: login, workspace A load, deterministic delayed A dashboard response, switch to B, B dashboard + module requests with B headers, delayed A completion rejected (no stale data/marker in B UI) |
+| `tests/test_phase9_frontend_browser.py` | Automated headless-Chromium browser test: local auto-session (no login form), workspace A load, deterministic delayed A dashboard response, switch to B, B dashboard + module requests with B headers, delayed A completion rejected (no stale data/marker in B UI) |
 | `tests/test_compare.py` | 14-category diff via mutated fakes (subdomains, DNS, IP ASN org, technologies added/removed/version, WAF toggle, TLS expired + newly_expired, HTTP header add, findings), ports + related-asset diffs, self-compare zeros, different-target 422 + missing 404 + unfinished 409 |
 
 All tests run fully offline: autouse fixtures in `conftest.py` replace RDAP, DNS, subdomain

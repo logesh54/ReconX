@@ -382,6 +382,33 @@ def test_password_change_revokes_sessions_and_policy(app, client):
                    headers={CSRF_HEADER: tok2}).status_code == 200
 
 
+def test_local_auto_session_only_loopback_and_creates_local_superadmin(app_env):
+    root = AppConfig()
+    app2 = create_app(config=root, allowed_hosts={"testserver", "127.0.0.1", "localhost"},
+                      mutation_rate_limit=100000)
+    with TestClient(app2, client=("127.0.0.1", 50001)) as local:
+        r = local.get("/api/auth/local-session")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["user"]["is_super_admin"] is True
+        assert data["user"]["username"] == "local-admin"
+        assert data["csrf_token"]
+        set_cookie = r.headers.get("set-cookie", "").lower()
+        assert "reconx_session=" in set_cookie and "httponly" in set_cookie and "samesite=strict" in set_cookie
+        me = local.get("/api/auth/me")
+        assert me.status_code == 200 and me.json()["user"]["username"] == "local-admin"
+        # A second auto-enter reuses the active local Super Admin (no duplicate user).
+        r2 = local.get("/api/auth/local-session")
+        assert r2.status_code == 200 and r2.json()["user"]["username"] == "local-admin"
+        with app2.state.session_factory() as db:
+            names = [u.username for u in db.scalars(select(User)).all()]
+            assert names == ["legacy-import", "local-admin"], names
+        # Non-loopback peers (default TestClient host "testclient") are refused.
+        remote = TestClient(app2)
+        denied = remote.get("/api/auth/local-session")
+        assert denied.status_code == 403 and denied.json()["detail"]["code"] == "local_only"
+
+
 def test_no_default_accounts_and_tokens_not_logged(app_env, caplog):
     root = AppConfig()
     app2 = create_app(config=root, allowed_hosts={"testserver"}, mutation_rate_limit=100000)
@@ -914,15 +941,14 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     dist = root / "frontend" / "dist" / "assets"
     built = " ".join(p.read_text(errors="ignore") for p in dist.glob("*.js"))
     for marker in (
-        "Sign in", "Your session has expired or was revoked", "Sign out",
-        "X-CSRF-Token", "X-Client-Id", "X-Project-Id", "reconx:unauthorized",
-        "Administration", "Client memberships", "Project memberships",
-        "Project export", "Project import", "Account & Password",
-        "workspace-client", "workspace-project",
+        "local-session", "X-CSRF-Token", "X-Client-Id", "X-Project-Id",
+        "reconx:unauthorized", "Administration", "Client memberships",
+        "Project memberships", "Project export", "Project import",
+        "Account & Password", "workspace-client", "workspace-project",
     ):
         assert marker in built, marker
     src = root / "frontend" / "src"
-    assert (src / "pages" / "LoginPage.tsx").is_file()
+    assert not (src / "pages" / "LoginPage.tsx").exists()
     assert (src / "AuthContext.tsx").is_file()
     assert (src / "WorkspaceContext.tsx").is_file()
     assert (src / "pages" / "AdminPage.tsx").is_file()
@@ -930,6 +956,8 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     why_src = (src / "WorkspaceContext.tsx").read_text()
     api_src = (src / "api.ts").read_text()
     assert "localStorage.setItem" not in auth_src and "sessionStorage.setItem" not in auth_src
+    assert "localSession" in auth_src and "local-session" in api_src
+    assert "api.login" not in api_src and "api.authStatus" not in api_src
     assert "switchApiWorkspace" in why_src and "workspaceKey" in why_src
     assert "controller.abort()" in api_src and "generation" in api_src
     reports_src = (src / "pages" / "Reports.tsx").read_text()
@@ -1162,6 +1190,7 @@ def test_session_revocation_survives_audit_failure(app, client, monkeypatch):
 ROUTE_CLASSIFICATION: dict[tuple[str, str], str] = {
     ("GET", "/api/health"): "Public",
     ("GET", "/api/auth/status"): "Public",
+    ("GET", "/api/auth/local-session"): "Public",
     ("POST", "/api/auth/login"): "Public",
     ("GET", "/api/meta"): "Authenticated",
     ("GET", "/api/auth/me"): "Authenticated",
@@ -1301,6 +1330,9 @@ def test_public_exceptions_are_explicit_and_invalid_methods_rejected(route_audit
     assert login.status_code == 401 and login.json()["detail"]["code"] == "invalid_credentials"
     # Unauthenticated dynamic parameters are rejected before data disclosure.
     assert anon.get("/api/scans/not-an-int/results").status_code == 401
+    # Local auto-session is public only to actual loopback peers; TestClient host is refused.
+    local_denied = anon.get("/api/auth/local-session")
+    assert local_denied.status_code == 403 and local_denied.json()["detail"]["code"] == "local_only"
     # Non-public auth mutations require a session.
     assert anon.post("/api/auth/logout", json={}).status_code == 401
     assert anon.post("/api/auth/password", json={}).status_code == 401

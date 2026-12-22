@@ -1,5 +1,18 @@
 # Changelog
 
+## Local auto-session update — 2026-12-22
+
+- Removed the browser login page/form and sign-out UI. The dashboard now automatically
+  enters the local Super Admin via loopback-only `GET /api/auth/local-session`
+  (first active Super Admin; creates reserved `local-admin` on a fresh database).
+- CLI commands (`reconx scan/scans/reports`) transparently obtain a local session and
+  store the cookie/CSRF pair mode 600 in `~/.config/reconx/cli-session.json` when no
+  existing session file is present; no login prompt.
+- Multi-client/project isolation, RBAC roles, admin APIs, password/CLI auth endpoints,
+  CSRF, session expiry/revocation and audit events remain enforced behind the scenes.
+- Non-loopback peers are refused `403 local_only`; `GET /api/auth/local-session` added
+  to the exhaustive route inventory/tests. Frontend production bundle rebuilt.
+
 ## v0.9.0 — Phase 9: Multi-Client Isolation, Authentication and RBAC (working tree, not released)
 
 ### Added

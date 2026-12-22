@@ -136,13 +136,11 @@ async function launchChromium() {
 
 async function main() {
   const base = process.env.RECONX_TEST_URL;
-  const user = process.env.RECONX_TEST_USER;
-  const secret = process.env.RECONX_TEST_PASSWORD;
   const clientA = Number(process.env.RECONX_TEST_CLIENT_A);
   const projectA = Number(process.env.RECONX_TEST_PROJECT_A);
   const clientB = Number(process.env.RECONX_TEST_CLIENT_B);
   const projectB = Number(process.env.RECONX_TEST_PROJECT_B);
-  assert.ok(base && user && secret && clientA && projectA && clientB && projectB, "test env missing");
+  assert.ok(base && clientA && projectA && clientB && projectB, "test env missing");
 
   const { proc, profile, pageUrl } = await launchChromium();
   const cdp = new CDP(pageUrl);
@@ -152,20 +150,8 @@ async function main() {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Page.navigate", { url: `${base}/` });
-    await waitFor(cdp, "document.querySelector('#username') && document.body.innerText.includes('Sign in')", "login page");
-    await evaluate(cdp, `(() => {
-      const setVal = (sel, val) => {
-        const el = document.querySelector(sel);
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      setVal('#username', ${JSON.stringify(user)});
-      setVal('#login-password', ${JSON.stringify(secret)});
-      document.querySelector('button[type=submit]').click();
-      return true;
-    })()`);
-    await waitFor(cdp, `document.querySelector('#workspace-client') && document.querySelector('#workspace-client').options.length >= 2 && document.body.innerText.includes('TOTAL SCANS')`, "authenticated dashboard");
+    // No login form: loopback local auto-session enters as local Super Admin.
+    await waitFor(cdp, "document.querySelector('#workspace-client') && document.querySelector('#workspace-client').options.length >= 2 && document.body.innerText.includes('TOTAL SCANS')", "auto-session dashboard", 30000);
     // Explicitly select workspace A first.
     await evaluate(cdp, `(() => {
       const s = document.querySelector('#workspace-client');

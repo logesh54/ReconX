@@ -113,8 +113,6 @@ def test_workspace_switch_aborts_and_rejects_stale_response_in_browser(app_env):
         node_env = env.copy()
         node_env.update({
             "RECONX_TEST_URL": f"http://127.0.0.1:{port}",
-            "RECONX_TEST_USER": "switchadmin",
-            "RECONX_TEST_PASSWORD": SWITCH_PW,
             "RECONX_TEST_CLIENT_A": str(ids["a"][0]),
             "RECONX_TEST_PROJECT_A": str(ids["a"][1]),
             "RECONX_TEST_CLIENT_B": str(ids["b"][0]),

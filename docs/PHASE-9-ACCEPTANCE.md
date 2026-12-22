@@ -561,3 +561,33 @@ subsequent controlled live migration was completed per §9 (no commit, push or t
 * **Rollback status:** not needed. Verified backup remains; restore procedure documented in
   §4/§6 and CLI `reconx db restore <file>` (server stopped) if ever required. No commit,
   push or tag made.
+
+
+## 10. Post-acceptance local auto-session update (2026-12-22)
+
+Per operator request, the browser login UI was removed while keeping the Phase 9
+authentication, CSRF, session, RBAC and multi-client APIs working behind the scenes:
+
+* `frontend/src/pages/LoginPage.tsx` and sign-out UI removed; `AuthContext` auto-enters
+  via `GET /api/auth/local-session` on startup/session expiry; failure shows a local
+  connection message (no form). `App.tsx` no longer routes a login page.
+* `GET /api/auth/local-session` is loopback-only (`127.0.0.1`, `::1`, mapped IPv4);
+  other peers return `403 local_only`. It signs in as the first active non-system Super
+  Admin, or creates a reserved active `local-admin` Super Admin on a fresh database
+  (unusable random password; no secret logged). Existing session cookie/CSRF/RBAC APIs
+  and audit events remain unchanged; new audit actions `auth.local_login` /
+  `auth.local_admin_created`.
+* CLI launcher auto-obtains and stores a mode-600 local session in
+  `~/.config/reconx/cli-session.json` when none exists; `reconx auth init/login/logout`
+  remain available for explicit named accounts/CLI sessions.
+* Tests: added `test_local_auto_session_only_loopback_and_creates_local_superadmin`;
+  route inventory now covers 58 OpenAPI operations (54 protected + 4 public including
+  local-session); browser stale-response test updated for auto-session (no login form).
+  Full backend suite **720 passed, 7 warnings in 434.76 s**; Phase 9 security + browser
+  suite **91 passed, 2 warnings in 46.61 s**; `test_launcher.py` **13 passed**;
+  `tsc --noEmit` + `npm run build` passed (`index-hMn-nglH.js`).
+* Live ReconX restarted from the updated working tree on loopback
+  `http://127.0.0.1:8001` (new PID `3852715`; DB remains revision `0003`); live
+  headless-Chromium auto-session workspace-switch check passed; CLI auto-session scan
+  listing verified using an isolated temporary config dir. Changes are uncommitted at
+  the time of this record; push remains blocked by missing GitHub credentials.

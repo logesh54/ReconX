@@ -18,8 +18,6 @@ interface AuthContextValue {
   user: AuthUser | null;
   workspaces: WorkspaceClient[];
   sessionMessage: string | null;
-  login: (username: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -32,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceClient[]>([]);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
   const hadAuth = useRef(false);
+  const autoBusy = useRef(false);
 
   const applyPayload = useCallback((payload: AuthPayload) => {
     setApiCsrf(payload.csrf_token);
@@ -51,14 +50,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionMessage(message);
   }, []);
 
+  /** No login form: loopback requests auto-enter as local Super Admin. */
+  const autoEnter = useCallback(async () => {
+    if (autoBusy.current) return;
+    autoBusy.current = true;
+    try {
+      const payload = await api.localSession();
+      applyPayload(payload);
+    } catch {
+      clearState("Unable to open a local ReconX session. Open the dashboard on the ReconX host and reload.");
+    } finally {
+      autoBusy.current = false;
+    }
+  }, [applyPayload, clearState]);
+
   const refresh = useCallback(async () => {
     try {
       const payload = await api.me();
       applyPayload(payload);
     } catch {
-      clearState(null);
+      await autoEnter();
     }
-  }, [applyPayload, clearState]);
+  }, [applyPayload, autoEnter]);
 
   useEffect(() => {
     let stop = false;
@@ -67,17 +80,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const payload = await api.me();
         if (!stop) applyPayload(payload);
       } catch {
-        if (!stop) {
-          setUser(null);
-          setWorkspaces([]);
-          setStatus("unauthenticated");
-        }
+        if (!stop) await autoEnter();
       }
     };
     void bootstrap();
     const onUnauthorized = () => {
       if (hadAuth.current) {
-        clearState("Your session has expired or was revoked. Sign in again.");
+        clearState(null);
+        void autoEnter();
       }
     };
     window.addEventListener("reconx:unauthorized", onUnauthorized);
@@ -85,38 +95,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       stop = true;
       window.removeEventListener("reconx:unauthorized", onUnauthorized);
     };
-  }, [applyPayload, clearState]);
-
-  const login = useCallback(
-    async (username: string, password: string) => {
-      const pre = await api.authStatus();
-      setApiCsrf(pre.csrf_token);
-      const payload = await api.login(username, password);
-      applyPayload(payload);
-    },
-    [applyPayload],
-  );
-
-  const logout = useCallback(async () => {
-    try {
-      await api.logout();
-    } catch {
-      // Even if the session already expired, clear local state.
-    }
-    clearState(null);
-  }, [clearState]);
+  }, [applyPayload, autoEnter, clearState]);
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       await api.changePassword(currentPassword, newPassword);
-      clearState("Password changed. Sign in with your new password.");
+      clearState("Password changed. Reopening local session…");
+      await autoEnter();
     },
-    [clearState],
+    [clearState, autoEnter],
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, workspaces, sessionMessage, login, logout, changePassword, refresh }),
-    [status, user, workspaces, sessionMessage, login, logout, changePassword, refresh],
+    () => ({ status, user, workspaces, sessionMessage, changePassword, refresh }),
+    [status, user, workspaces, sessionMessage, changePassword, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

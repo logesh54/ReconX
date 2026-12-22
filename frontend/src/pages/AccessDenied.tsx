@@ -1,4 +1,4 @@
-import { LogOut, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
 export default function AccessDenied({
@@ -8,7 +8,7 @@ export default function AccessDenied({
   title?: string;
   message?: string;
 }) {
-  const { logout, user } = useAuth();
+  const { user } = useAuth();
   return (
     <div className="flex min-h-screen items-center justify-center bg-navy-950 px-4">
       <div className="card max-w-md p-6 text-center">
@@ -17,10 +17,7 @@ export default function AccessDenied({
         </div>
         <h1 className="text-base font-semibold text-slate-100">{title}</h1>
         <p className="mt-2 text-[13px] leading-relaxed text-slate-400">{message}</p>
-        {user && <p className="mt-2 text-[11px] text-slate-500">Signed in as {user.username}</p>}
-        <button type="button" className="btn mx-auto mt-5" onClick={() => void logout()}>
-          <LogOut className="h-4 w-4" /> Sign out
-        </button>
+        {user && <p className="mt-2 text-[11px] text-slate-500">Active user: {user.username}</p>}
       </div>
     </div>
   );

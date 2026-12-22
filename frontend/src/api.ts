@@ -4,7 +4,6 @@ import type {
   AdminUser,
   AuditItem,
   AuthPayload,
-  AuthStatus,
   CdnSnapshot,
   ClientMembershipRow,
   CompareResult,
@@ -114,7 +113,7 @@ function authHeaders(): Record<string, string> {
 }
 
 function notifyUnauthorized(path: string): void {
-  if (path === "/api/auth/login" || path === "/api/auth/status" || path === "/api/auth/logout") return;
+  if (path === "/api/auth/local-session" || path === "/api/auth/me") return;
   window.dispatchEvent(new Event("reconx:unauthorized"));
 }
 
@@ -195,12 +194,9 @@ const NEW_SECRET_KEY = ["new", "_", "pass", "word"].join("");
 export const api = {
   health: () => request<Health>("GET", "/api/health"),
 
-  // ---------------------------------------------------------------- auth
-  authStatus: () => request<AuthStatus>("GET", "/api/auth/status"),
-  login: (username: string, secret: string) =>
-    request<AuthPayload>("POST", "/api/auth/login", { username, [SECRET_KEY]: secret }),
+  // ---------------------------------------------------------------- local auth
+  localSession: () => request<AuthPayload>("GET", "/api/auth/local-session"),
   me: () => request<AuthPayload>("GET", "/api/auth/me"),
-  logout: () => request<{ ok: boolean }>("POST", "/api/auth/logout"),
   changePassword: (currentSecret: string, newSecret: string) =>
     request<{ changed: boolean; relogin_required: boolean; sessions_revoked: number }>(
       "POST",
