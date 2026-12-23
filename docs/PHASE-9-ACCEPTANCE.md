@@ -721,3 +721,24 @@ pages.
   `tsc --noEmit` + production build pass; browser checked target selector present and
   populated on all ten live pages, and switching targets updates rows on Domain
   (example.com scan #18) and IP (1.1.1.1 scan #6).
+
+
+## 18. Related Assets detail view and richer filters (2026-12-23)
+
+- Added clickable details panel above the table (row click or Details button; auto-scrolls
+  into view on open; closable) with:
+  - Asset + copy-to-clipboard action, relationship/confidence/type badges, host/IP/prefix counts
+  - Relationship meaning, target link + open scan link, discovery source, collected time,
+    confidence explanation
+  - Full untruncated evidence key/value breakdown (array values as chips, nested objects)
+  - Scope/ownership warning callout
+- Upgraded table/filtering:
+  - Added SRV target stat card and `srv_target_domain` relationship filter
+  - Confidence filter (all/high/medium) with counts
+  - Search now covers relationship label, confidence, evidence JSON, source, target
+  - Details column, selected row highlighting, no-match state with Clear filters
+  - Active relationship description shown under filters
+  - CSV export includes full evidence JSON
+- Browser-verified scan #18 (2 related assets): detail panel shows AS13335 evidence (ASN,
+  AS name, prefixes, country, registry, IPs), relationship meaning and warning; filters
+  and search operate on selected scan; tsc + build + source marker tests pass.

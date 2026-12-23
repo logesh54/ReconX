@@ -987,6 +987,9 @@ def test_frontend_assets_and_source_cover_phase9_controls():
         assert "TargetScanSelect" in text, page
         assert "useIntelScanResults" in text, page
         assert "options={options}" in text and "selected={selected" in text, page
+    related_src = (src / "pages" / "RelatedAssetsIntelPage.tsx").read_text()
+    for marker in ("RelatedAssetDetails", "Evidence ({", "confidenceFilter", "srv_target_domain", "Copy"):
+        assert marker in related_src, marker
     # Auth/session tokens are never persisted to browser storage anywhere in src.
     for f in src.rglob("*.tsx"):
         text = f.read_text()
