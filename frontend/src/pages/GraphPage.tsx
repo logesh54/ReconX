@@ -131,8 +131,18 @@ function nodeSubtitle(n: GraphNode): string {
       return bits.length ? bits.join(" · ") : "IP address";
     }
     case "port": {
-      const bits = [d.service, d.product, d.version].filter(Boolean);
-      return bits.length ? bits.map(String).join(" · ") : `${String(d.state ?? "open")} port`;
+      const hosts = typeof d.host_count === "number"
+        ? d.host_count
+        : Array.isArray(d.ips) ? d.ips.length : 0;
+      const services = Array.isArray(d.services) ? d.services.map(String) : [d.service].filter(Boolean).map(String);
+      const products = Array.isArray(d.products) ? d.products.map(String) : [d.product].filter(Boolean).map(String);
+      const versions = Array.isArray(d.versions) ? d.versions.map(String) : [d.version].filter(Boolean).map(String);
+      const bits = [
+        hosts > 1 ? `${hosts} hosts` : "",
+        services.join(" / "),
+        products.length ? `${products.join(" / ")}${versions.length === 1 ? ` ${versions[0]}` : ""}` : versions.join(" / "),
+      ].filter(Boolean);
+      return bits.length ? bits.join(" · ") : `${String(d.state ?? "open")} port`;
     }
     case "certificate": {
       const bits = [d.issuer, d.valid_until ? `until ${fmtTime(String(d.valid_until))}` : ""].filter(Boolean);
@@ -171,6 +181,12 @@ function formatValue(value: unknown): string {
 function prettyKey(key: string): string {
   const special: Record<string, string> = {
     dns_status: "DNS status",
+    ips: "Exposing IPs",
+    host_count: "Host count",
+    services: "Services",
+    products: "Products",
+    versions: "Versions",
+    states: "States",
     asn_org: "ASN organization",
     cloud_provider: "Cloud provider",
     asset_type: "Asset type",
@@ -363,7 +379,13 @@ function NodeDetails({
     };
   }, [graph.edges, node.id, nodeById, visibleIds]);
 
-  const properties = Object.entries(node.data ?? {}).filter(([k]) => k !== "kind" || node.type === "target");
+  const scalarPortKeys = node.type === "port" ? new Set(["state", "service", "product", "version"]) : new Set<string>();
+  const properties = Object.entries(node.data ?? {}).filter(([k]) => {
+    if (k === "kind" && node.type !== "target") return false;
+    const plural = node.data?.[`${k}s`];
+    if (scalarPortKeys.has(k) && Array.isArray(plural) && plural.length > 0) return false;
+    return true;
+  });
   const typePath =
     node.type === "target"
       ? node.data?.kind === "domain"

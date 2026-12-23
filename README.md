@@ -286,7 +286,7 @@ domain_intel → dns_intel → email_security → related_assets`. No module is 
 
 Graph enrichment (`/api/scans/{id}/graph`): CDN providers (`served_via_cdn`), WAF
 providers (`protected_by_waf`), confirmed technologies (`uses_technology`, ≤30),
-certificates (`presents_certificate`), ports under IP nodes (`exposes`, service details in
+certificates (`presents_certificate`), one shared port endpoint node per protocol/port linked from every exposing IP (`exposes`, `ips` / `host_count` in
 node data) and related assets linked to the target (edge label = relationship type).
 ### Phase 7 reporting + comparison
 

@@ -668,3 +668,26 @@ authorization changes):
   content, unresolved toggle (259 rendered), and panel-open refit (max node right edge
   within canvas). Frontend `tsc --noEmit` and `npm run build` pass; targeted UI source
   marker assertions added to `test_phase9_security.py`.
+
+
+## 16. Infrastructure graph: deduplicated port nodes (2026-12-23)
+
+Reported during Telegram use: the graph showed repeated `443/tcp https`, `80/tcp http`,
+and `8080/tcp http` cards when multiple IPs exposed the same port. Root cause was
+`scan_graph()` keying each `OpenPort` row as `port:<ip>:<protocol>:<port>` and labelling
+only the port/protocol, producing visually identical per-IP cards.
+
+Fix in `backend/reconx/api/routes/scans.py`:
+
+- Port nodes are aggregated into **one shared endpoint per `protocol:port`**:
+  `port:tcp:80`, `port:tcp:443`, etc.
+- Each exposing IP node links to the shared endpoint with an `exposes` edge (edges are
+  deduplicated); every IP is preserved in `data.ips`, with `host_count`.
+- `data.services`, `products`, `versions`, `states` retain distinct values across hosts;
+  scalar fields remain for single-value compatibility.
+- Frontend `GraphPage` subtitles show `N hosts · service · product version` and the
+  Details panel lists the exposing IPs / aggregated values without duplicate cards.
+- Updated `test_intel_p6_api.py`: 6 OpenPort rows across 3 IPs now yield 4 unique port
+  nodes (`22`, `80`, `443`, `8443`), 6 `exposes` edges, `80/tcp http` with 2 hosts
+  (`192.0.2.55`, `192.0.2.56`), `8443/tcp https-alt` with 2 hosts, and no duplicate node
+  IDs or edge triples. Frontend `tsc --noEmit` + production build pass.

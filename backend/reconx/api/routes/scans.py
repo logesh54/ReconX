@@ -468,16 +468,53 @@ def scan_graph(scan_id: int, request: Request, workspace=Depends(get_workspace),
                                "hsts": cert.hsts}}
         add_edge(host_node(cert.hostname), cid, "presents_certificate", "tls_analysis")
 
-    for op in db.scalars(select(OpenPort).where(OpenPort.scan_id == scan_id)).all():
+    # Ports are service endpoints, not per-host duplicates: one node per
+    # protocol/port aggregates every exposing IP (with ips/host_count in data)
+    # and each IP links to that shared endpoint. This avoids repeated
+    # "443/tcp https" cards when several IPs expose the same service.
+    port_rows = db.scalars(
+        select(OpenPort)
+        .where(OpenPort.scan_id == scan_id)
+        .order_by(OpenPort.ip, OpenPort.protocol, OpenPort.port, OpenPort.id)
+    ).all()
+    ports_by_key: dict[tuple[str, int], list[OpenPort]] = {}
+    for op in port_rows:
         iid = f"ip:{op.ip}"
         if iid not in nodes:
             nodes[iid] = {"id": iid, "type": "ip", "label": op.ip, "data": {"ip": op.ip}}
-        pid = f"port:{op.ip}:{op.protocol}:{op.port}"
-        nodes[pid] = {"id": pid, "type": "port",
-                      "label": f"{op.port}/{op.protocol}" + (f" {op.service}" if op.service else ""),
-                      "data": {"ip": op.ip, "port": op.port, "protocol": op.protocol, "state": op.state,
-                               "service": op.service, "product": op.product, "version": op.version}}
-        add_edge(iid, pid, "exposes", "port_service")
+        proto = (op.protocol or "tcp").lower()
+        ports_by_key.setdefault((proto, int(op.port)), []).append(op)
+
+    for (proto, port), rows in ports_by_key.items():
+        ips = sorted({r.ip for r in rows})
+        services = sorted({r.service for r in rows if r.service})
+        products = sorted({r.product for r in rows if r.product})
+        versions = sorted({r.version for r in rows if r.version})
+        states = sorted({r.state for r in rows if r.state})
+        first = rows[0]
+        pid = f"port:{proto}:{port}"
+        label = f"{port}/{proto}" + (f" {services[0]}" if len(services) == 1 else "")
+        nodes[pid] = {
+            "id": pid,
+            "type": "port",
+            "label": label,
+            "data": {
+                "port": port,
+                "protocol": proto,
+                "state": states[0] if len(states) == 1 else (", ".join(states) or first.state),
+                "service": services[0] if len(services) == 1 else (", ".join(services) or first.service),
+                "product": products[0] if len(products) == 1 else (", ".join(products) or first.product),
+                "version": versions[0] if len(versions) == 1 else (", ".join(versions) or first.version),
+                "services": services,
+                "products": products,
+                "versions": versions,
+                "states": states,
+                "ips": ips,
+                "host_count": len(ips),
+            },
+        }
+        for ip in ips:
+            add_edge(f"ip:{ip}", pid, "exposes", "port_service")
 
     for ra in db.scalars(select(RelatedAsset).where(RelatedAsset.scan_id == scan_id)).all():
         rid = f"related:{ra.asset_type}:{ra.asset}"

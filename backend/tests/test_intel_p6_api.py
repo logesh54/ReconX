@@ -134,18 +134,33 @@ def test_p6_results_serializers_dashboard_and_graph(client):
     assert d["stats"]["related_assets"] == 1  # one distinct asset value (example-dns.net)
     assert d["phase"] == 9 and d["version"] == "0.9.0"
 
-    # graph enrichment: ports under IP nodes
+    # graph enrichment: one shared port node per protocol/port linked from every
+    # exposing IP (no repeated "80/tcp" / "443/tcp" cards)
     g = client.get(f"/api/scans/{s_ports['id']}/graph").json()
     node_ids = {n["id"] for n in g["nodes"]}
     port_ids = {i for i in node_ids if i.startswith("port:")}
-    assert len(port_ids) == 6
-    assert "port:192.0.2.55:tcp:443" in port_ids and "ip:192.0.2.55" in node_ids
-    pnode = next(n for n in g["nodes"] if n["id"] == "port:192.0.2.55:tcp:443")
+    assert port_ids == {"port:tcp:22", "port:tcp:80", "port:tcp:443", "port:tcp:8443"}
+    assert "ip:192.0.2.55" in node_ids
+    pnode = next(n for n in g["nodes"] if n["id"] == "port:tcp:443")
     assert pnode["type"] == "port" and pnode["label"] == "443/tcp https"
     assert pnode["data"]["product"] == "nginx" and pnode["data"]["version"] == "1.24.0"
+    assert pnode["data"]["host_count"] == 1 and pnode["data"]["ips"] == ["192.0.2.55"]
+    p80 = next(n for n in g["nodes"] if n["id"] == "port:tcp:80")
+    assert p80["label"] == "80/tcp http"
+    assert p80["data"]["host_count"] == 2
+    assert p80["data"]["ips"] == ["192.0.2.55", "192.0.2.56"]
+    p8443 = next(n for n in g["nodes"] if n["id"] == "port:tcp:8443")
+    assert p8443["data"]["host_count"] == 2
+    assert p8443["data"]["ips"] == ["192.0.2.55", "192.0.2.82"]
     exposes = [e for e in g["edges"] if e["label"] == "exposes"]
     assert len(exposes) == 6
-    assert any(e["source"] == "ip:192.0.2.55" and e["target"] == "port:192.0.2.55:tcp:80" for e in exposes)
+    assert {e["target"] for e in exposes} == port_ids
+    assert any(e["source"] == "ip:192.0.2.55" and e["target"] == "port:tcp:80" for e in exposes)
+    assert any(e["source"] == "ip:192.0.2.56" and e["target"] == "port:tcp:80" for e in exposes)
+    # no duplicate port node ids or duplicate edge triples
+    assert len(node_ids) == len(g["nodes"])
+    edge_keys = [(e["source"], e["target"], e["label"]) for e in g["edges"]]
+    assert len(edge_keys) == len(set(edge_keys))
 
     # graph enrichment: related assets under the target node
     g2 = client.get(f"/api/scans/{s_rel['id']}/graph").json()
