@@ -69,6 +69,7 @@ export default function SecurityHeadersIntelPage() {
   const [severity, setSeverity] = useState("all");
   const [scheme, setScheme] = useState("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [showErrorRows, setShowErrorRows] = useState(false);
   const [evidenceByScan, setEvidenceByScan] = useState<Record<number, EvidenceRow[]>>({});
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
@@ -81,12 +82,43 @@ export default function SecurityHeadersIntelPage() {
   const stats = useMemo(() => {
     const byAssessment: Record<string, number> = { correct: 0, weak: 0, missing: 0, not_assessed: 0, error: 0 };
     const bySeverity: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    let assessed = 0;
     for (const i of items) {
       byAssessment[i.assessment] = (byAssessment[i.assessment] ?? 0) + 1;
-      bySeverity[i.severity] = (bySeverity[i.severity] ?? 0) + 1;
+      // Probe-error rows carry severity "info" only as a placeholder; keep
+      // them out of severity statistics and header conclusions.
+      if (i.assessment !== "error") {
+        assessed += 1;
+        bySeverity[i.severity] = (bySeverity[i.severity] ?? 0) + 1;
+      }
     }
-    return { total: items.length, byAssessment, bySeverity };
+    return { total: items.length, assessed, byAssessment, bySeverity };
   }, [items]);
+
+  const errorRows = useMemo(
+    () => items.filter((i) => i.assessment === "error"),
+    [items],
+  );
+
+  const probeIssues = useMemo(() => {
+    const groups = new Map<string, { hostname: string; scheme: string; rows: number; reason: string }>();
+    for (const i of errorRows) {
+      const key = `${i.hostname}|${i.scheme}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.rows += 1;
+        continue;
+      }
+      const m = i.explanation.match(/unavailable:\s*(.+)$/i);
+      groups.set(key, {
+        hostname: i.hostname,
+        scheme: i.scheme,
+        rows: 1,
+        reason: (m ? m[1] : i.explanation).slice(0, 220),
+      });
+    }
+    return [...groups.values()];
+  }, [errorRows]);
 
   const filtered = useMemo(() => {
     const hq = hostQuery.trim().toLowerCase();
@@ -114,6 +146,13 @@ export default function SecurityHeadersIntelPage() {
         || a.scheme.localeCompare(b.scheme) || a.header_label.localeCompare(b.header_label);
     });
   }, [items, hostQuery, query, assessment, headerFilter, severity, scheme]);
+
+  const tableRows = useMemo(() => {
+    if (assessment === "error" || showErrorRows) return filtered;
+    return filtered.filter((i) => i.assessment !== "error");
+  }, [filtered, assessment, showErrorRows]);
+
+  const hiddenErrorCount = filtered.length - tableRows.length;
 
   const selected = useMemo(
     () => items.find((i) => i.id === selectedId) ?? null,
@@ -187,6 +226,7 @@ export default function SecurityHeadersIntelPage() {
           onChange={(scanId) => {
             setSelectedScan(scanId);
             setSelectedId(null);
+            setShowErrorRows(false);
           }}
           countLabel={(n) => `${n} header row${n === 1 ? "" : "s"}`}
         />
@@ -208,24 +248,60 @@ export default function SecurityHeadersIntelPage() {
         </EmptyState>
       ) : (
         <>
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            <StatCard label="Total headers evaluated" value={stats.total} icon={ShieldCheck} hint="assessed rows across hosts and schemes" />
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            <StatCard label="Headers assessed" value={stats.assessed} icon={ShieldCheck} hint={`of ${stats.total} total rows (error rows excluded)`} />
             <StatCard label="Correctly configured" value={stats.byAssessment.correct ?? 0} icon={CheckCircle2} hint="valid or acceptable configuration" />
             <StatCard label="Missing headers" value={stats.byAssessment.missing ?? 0} icon={XCircle} hint="not present on the response" />
             <StatCard label="Weakly configured" value={stats.byAssessment.weak ?? 0} icon={AlertTriangle} hint="present but permissive / invalid" />
-            <StatCard label="Not assessed / errors" value={(stats.byAssessment.not_assessed ?? 0) + (stats.byAssessment.error ?? 0)} icon={Search} hint={`${stats.byAssessment.not_assessed ?? 0} not assessed · ${stats.byAssessment.error ?? 0} error(s)`} />
+            <StatCard label="Not assessed" value={stats.byAssessment.not_assessed ?? 0} icon={Search} hint="context-dependent (e.g. HSTS on HTTP)" />
+            <StatCard label="Probe issues" value={probeIssues.length} icon={AlertTriangle} hint={`${errorRows.length} header row${errorRows.length === 1 ? "" : "s"} unknown — not missing`} />
           </div>
+
+          {probeIssues.length > 0 && (
+            <div className="card mb-4 border-amber-500/35 p-4">
+              <div className="flex flex-wrap items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <div className="min-w-[240px] flex-1">
+                  <div className="text-sm font-semibold text-amber-200">
+                    Probe issues — headers unknown, not missing
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                    These host/scheme responses could not be reached during the scan. Header presence is
+                    <span className="font-medium text-amber-200"> unknown</span> for them; do not treat them as absent.
+                    Results for reachable schemes such as HTTPS are still shown below.
+                  </p>
+                  <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
+                    {probeIssues.map((g) => (
+                      <li key={`${g.hostname}|${g.scheme}`} className="break-words">
+                        <span className="font-mono text-slate-200">{g.hostname}</span>{" "}
+                        <span className="chip border border-line bg-navy-900/60 text-slate-300">{g.scheme.toUpperCase()}</span>{" "}
+                        <span className="text-amber-200/80">{g.reason}</span>{" "}
+                        <span className="text-slate-500">({g.rows} header rows unknown)</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                {assessment !== "error" && (
+                  <button type="button" className="btn px-2.5 py-1 text-[11px]" onClick={() => setShowErrorRows((v) => !v)}>
+                    {showErrorRows ? "Hide error rows" : "Show error rows"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="card mb-4 p-4">
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Severity breakdown</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Severity breakdown (assessed rows)</span>
               {SEVERITIES.map((s) => (
                 <span key={s} className={`chip border ${severityTone(s)}`}>
                   {s}: {stats.bySeverity[s] ?? 0}
                 </span>
               ))}
               <span className="ml-auto text-[11px] text-slate-500">
-                {filtered.length} of {items.length} row{items.length === 1 ? "" : "s"} · selected target scan
+                {tableRows.length} shown of {items.length} row{items.length === 1 ? "" : "s"}
+                {hiddenErrorCount > 0 ? ` · ${hiddenErrorCount} probe-error row${hiddenErrorCount === 1 ? "" : "s"} hidden` : ""}
+                {" "}· selected target scan
               </span>
             </div>
             <div className="flex flex-wrap items-end gap-2">
@@ -286,9 +362,13 @@ export default function SecurityHeadersIntelPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.length === 0 ? (
-                    <tr><td colSpan={9} className="py-6 text-center text-[12px] text-slate-500">No rows match the current filters.</td></tr>
-                  ) : filtered.map((i) => (
+                  {tableRows.length === 0 ? (
+                    <tr><td colSpan={9} className="py-6 text-center text-[12px] text-slate-500">
+                      {hiddenErrorCount > 0
+                        ? "No assessed header rows match the current filters. Probe-error rows are hidden; use Show error rows or the Error assessment filter to view them."
+                        : "No rows match the current filters."}
+                    </td></tr>
+                  ) : tableRows.map((i) => (
                     <tr key={i.id} className={selectedId === i.id ? "bg-blue-500/5" : undefined}>
                       <td className="align-top">
                         <div className="max-w-[150px] break-all font-mono text-[12px] text-slate-100">{i.hostname}</div>
@@ -306,7 +386,9 @@ export default function SecurityHeadersIntelPage() {
                       <td className="align-top">
                         <span className={`chip border ${severityTone(i.severity)}`}>{i.severity}</span>
                       </td>
-                      <td className="hidden align-top text-[12px] text-slate-300 min-[1700px]:table-cell">{i.present ? "yes" : "no"}</td>
+                      <td className="hidden align-top text-[12px] text-slate-300 min-[1700px]:table-cell">
+                        {i.assessment === "error" ? "unknown" : i.present ? "yes" : "no"}
+                      </td>
                       <td className="hidden align-top min-[1700px]:table-cell">
                         {i.observed_value ? (
                           <code className="block max-w-[190px] break-all text-[11px] text-slate-300" title={i.observed_value}>
@@ -356,7 +438,8 @@ export default function SecurityHeadersIntelPage() {
                     </div>
                     <div className="mt-1 break-all font-mono text-[12px] text-slate-300">{selected.url}</div>
                     <div className="mt-0.5 text-[11px] text-slate-500">
-                      host {selected.hostname} · {selected.scheme.toUpperCase()} · present: {selected.present ? "yes" : "no"}
+                      host {selected.hostname} · {selected.scheme.toUpperCase()} · present:{" "}
+                      {selected.assessment === "error" ? "unknown (probe error)" : selected.present ? "yes" : "no"}
                     </div>
                   </div>
 
@@ -388,8 +471,18 @@ export default function SecurityHeadersIntelPage() {
                     {selected.observed_value !== null && selected.observed_value !== "" ? (
                       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-navy-950/70 p-3 font-mono text-[11px] text-slate-200">{selected.observed_value}</pre>
                     ) : (
-                      <div className="rounded-lg border border-line bg-navy-950/70 p-3 text-[12px] text-slate-500">
-                        {selected.present ? "Header was present but empty — see assessment above." : "Header not present on this response."}
+                      <div className={`rounded-lg border p-3 text-[12px] ${
+                        selected.assessment === "error"
+                          ? "border-amber-500/30 bg-amber-500/5 text-amber-200/90"
+                          : "border-line bg-navy-950/70 text-slate-500"
+                      }`}>
+                        {selected.assessment === "error"
+                          ? "Response unavailable — header presence is unknown. Do not treat this probe error as a missing header; check the reachable scheme (for example HTTPS) or rerun the scan."
+                          : selected.assessment === "not_assessed"
+                            ? "This header is not assessed in this context (see the technical explanation above)."
+                            : selected.present
+                              ? "Header was present but empty — see assessment above."
+                              : "Header not present on this response."}
                       </div>
                     )}
                   </div>
@@ -450,8 +543,10 @@ export default function SecurityHeadersIntelPage() {
 
           <p className="mt-2 text-[11px] text-slate-500">
             Missing and weak headers are context-sensitive hardening observations, not automatically vulnerabilities.
-            HSTS on plain HTTP is marked not assessed; probe failures are stored as assessment errors, never as missing headers.
-            Row evidence retains only the nine assessed security header values (values bounded to 500 characters).
+            HSTS on plain HTTP is marked not assessed. Probe failures are kept as explicit errors with presence shown as
+            <span className="text-slate-400"> unknown</span> (never missing) and are summarized in the Probe issues panel;
+            reachable schemes such as HTTPS remain assessable. Duplicate identical proxy/CDN header lines are collapsed
+            before policy evaluation. Row evidence retains only the nine assessed security header values (bounded to 500 chars).
           </p>
         </>
       )}

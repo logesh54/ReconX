@@ -157,7 +157,7 @@ def _headers_lower(headers: Any) -> dict[str, str]:
             continue
         key = k.strip().lower()
         if key and key not in out:
-            out[key] = str(v)
+            out[key] = web.dedupe_header_value(str(v))
     return out
 
 
@@ -281,7 +281,29 @@ def evaluate_header(name: str, value: str | None, scheme: str,
     presence/value fields. Never raises for malformed header values.
     """
     defn = HEADER_BY_NAME[name]
-    raw = None if value is None else str(value)
+    raw = None if value is None else web.dedupe_header_value(str(value))
+    if raw is not None:
+        if name == "strict-transport-security":
+            # Multiple HSTS lines are combined by httpx; browsers act on the
+            # first policy, so keep/display that single effective policy.
+            parts = [p.strip() for p in raw.split(",") if p.strip()]
+            if parts:
+                raw = parts[0]
+        elif name == "permissions-policy":
+            # Duplicate/reordered feature directives across proxy headers are
+            # semantically one policy; keep the first occurrence of each feature.
+            seen_features: set[str] = set()
+            directives: list[str] = []
+            for part in raw.split(","):
+                token = part.strip()
+                if not token:
+                    continue
+                feature = token.split("=", 1)[0].strip().lower()
+                if feature and feature not in seen_features:
+                    seen_features.add(feature)
+                    directives.append(token)
+            if directives:
+                raw = ", ".join(directives)
     present = raw is not None and raw.strip() != ""
     observed = _clip(raw)
     if not present:
@@ -320,7 +342,9 @@ def evaluate_header(name: str, value: str | None, scheme: str,
             "limitation": defn["limitation"],
         }
 
-    text = str(observed or "")
+    # Reverse proxies/CDNs can emit identical duplicate header lines; httpx
+    # joins them with commas. Collapse exact duplicates before policy checks.
+    text = web.dedupe_header_value(str(observed or ""))
     if name == "content-security-policy":
         res = _assess_csp(text, defn)
     elif name == "strict-transport-security":
@@ -564,12 +588,19 @@ def run(ctx: ModuleContext) -> ModuleResult:
         if stored_payload:
             raw_https = stored_payload.get("https")
             if isinstance(raw_https, dict):
-                sides["https"] = _normalize_side(raw_https, "https", host)
-                sources["https"] = f"http_probe evidence #{target_ev_id}"
+                https_side = _normalize_side(raw_https, "https", host)
+                # Reuse same-scan HTTP probe evidence only when it is a usable
+                # response. A transient error stored by http_analysis must not
+                # become a permanent security-headers error if a live retry
+                # can reach the host.
+                if https_side.get("status") is not None and not https_side.get("error"):
+                    sides["https"] = https_side
+                    sources["https"] = f"http_probe evidence #{target_ev_id}"
             raw_http = stored_payload.get("http")
             if isinstance(raw_http, dict):
                 http_side = _normalize_side(raw_http, "http", host)
-                if _is_direct_http(http_side):
+                if (http_side.get("status") is not None and not http_side.get("error")
+                        and _is_direct_http(http_side)):
                     sides["http"] = http_side
                     sources["http"] = f"http_probe evidence #{target_ev_id}"
         if "https" not in sides:

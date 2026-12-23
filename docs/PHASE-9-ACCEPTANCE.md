@@ -742,3 +742,45 @@ pages.
 - Browser-verified scan #18 (2 related assets): detail panel shows AS13335 evidence (ASN,
   AS name, prefixes, country, registry, IPs), relationship meaning and warning; filters
   and search operate on selected scan; tsc + build + source marker tests pass.
+
+
+## 19. Security Headers reliability and false-error hardening (2026-12-23)
+
+Reported from Telegram with an orgintel360.com scan: Security Headers showed assessment
+`error`, severity `info`, present `no` while manual Burp inspection showed headers
+present. Reproduced live against `orgintel360.com`:
+
+- HTTPS returned duplicate identical headers (Cloudflare/proxy e.g. `X-Frame-Options:
+  SAMEORIGIN` twice, `X-Content-Type-Options: nosniff` twice). httpx joined duplicates as
+  `"SAMEORIGIN, SAMEORIGIN"`, causing false `weak`/format failures (fixes stored
+  assessments too).
+- Plain HTTP port 80 timed out (ReadTimeout), producing 9 `error` rows per host that the
+  table displayed with present `no`, looking like missing headers even though HTTPS was
+  reachable and had them. `http_analysis` stored the failed probe result; the
+  security-headers module reused it instead of retrying live.
+- Probe connected only to `ips[0]` from DNS; one unreachable vetted address could fail an
+  otherwise reachable host.
+
+Fixes:
+- `web_utils`: added `dedupe_header_value()` for exact duplicate comma-joined response
+  headers; `probe_url` now groups unique multi-header values before storage, sorts IPv4
+  before IPv6, tries up to 3 vetted addresses within one shared timeout budget, and
+  preserves Host/SNI pinning and redirect-scope checks. `safe_resolve_ips` prefers IPv4.
+- `security_headers`: deduplicates observed header values before evaluation and display;
+  only reuses same-scan stored `http_probe` evidence when status is present and error-free,
+  otherwise performs live fallback probing.
+- Frontend `SecurityHeadersIntelPage`:
+  - Stats now separate `Headers assessed` and `Probe issues`; severity stats exclude error
+    placeholder rows; old “Not assessed / errors” card split.
+  - Added **Probe issues — headers unknown, not missing** panel listing host + scheme +
+    failure reason and header-row count, with `Show error rows` toggle; error rows hidden
+    by default unless assessment filter is `error`.
+  - Error rows show presence as `unknown` (not `no`); detail panel explains unknown vs
+    not-assessed vs not-present; footer documents probe issues and duplicate-header
+    normalization.
+- Tests: added duplicate-header evaluation tests, vetted-IP fallback + header dedupe test,
+  stored-failed-probe live-retry integration test; updated frontend marker assertions.
+  `test_security_headers.py` + `test_http_analysis.py`: 85 passed. Live probe against
+  orgintel360.com: HTTPS 200 with X-Content-Type-Options `nosniff` correct and
+  X-Frame-Options `SAMEORIGIN` correct; HTTP timeout remains an explicit probe issue
+  (unknown, not missing).

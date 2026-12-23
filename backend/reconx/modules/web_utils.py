@@ -41,6 +41,7 @@ DEFAULT_UA = f"ReconX/{__version__} (authorized reconnaissance; HTTP analysis)"
 HTTP_TIMEOUT_S = 8.0
 MAX_REDIRECTS = 3
 MAX_PROBE_HOSTS = 12
+MAX_PROBE_ADDRESSES = 3
 BODY_SNIPPET_CHARS = 4000
 MAX_BODY_BYTES = 65536
 
@@ -100,7 +101,10 @@ def safe_resolve_ips(host: str) -> tuple[list[str], str | None]:
         return [], f"DNS resolution failed: {exc}"[:160]
     except OSError as exc:
         return [], f"resolve error: {type(exc).__name__}: {exc}"[:160]
-    ips = sorted({info[4][0] for info in infos if info and len(info) >= 5})
+    # Prefer IPv4 first; hosts with unreachable IPv6 still get a working v4
+    # attempt, while IPv6 remains as a fallback when v4 is unavailable.
+    ips = sorted({str(info[4][0]) for info in infos if info and len(info) >= 5},
+                 key=lambda ip: (":" in ip, ip))
     if not ips:
         return [], "no addresses resolved"
     for ip in ips:
@@ -158,6 +162,22 @@ def extract_security(headers: dict[str, str], cookies: list[dict[str, Any]] | No
     }
 
 
+def dedupe_header_value(value: Any) -> str:
+    """Collapse exact duplicated comma-joined response header values.
+
+    Cloudflare and some reverse proxies emit identical copies of a header
+    (for example two ``X-Frame-Options: SAMEORIGIN`` lines). httpx joins
+    duplicates with a comma, which would make scalar policy checks fail even
+    though the effective value is unchanged. Only exact repeated segments are
+    removed; legitimately multi-valued headers are preserved.
+    """
+    text = str(value).strip()
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if len(parts) > 1 and len({p.lower() for p in parts}) == 1:
+        return parts[0]
+    return text
+
+
 def summarize_headers(headers: dict[str, str], *, limit: int = 4000) -> dict[str, str]:
     """Keep response headers bounded (drop bulky/irrelevant ones)."""
     skip = {"set-cookie"}
@@ -165,7 +185,7 @@ def summarize_headers(headers: dict[str, str], *, limit: int = 4000) -> dict[str
     for k, v in (headers or {}).items():
         if k in skip:
             continue
-        out[str(k)[:80]] = str(v)[:500]
+        out[str(k)[:80]] = dedupe_header_value(str(v))[:500]
     return out if len(str(out)) <= limit else dict(list(out.items())[:40])
 
 
@@ -309,6 +329,7 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
         "body_snippet": None, "title": None, "elapsed_ms": None,
     }
     started = time.monotonic()
+    deadline = started + timeout
     own = client is None
     cl = client or _new_client(timeout)
     req_headers = {"User-Agent": DEFAULT_UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
@@ -345,18 +366,42 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
                     result["redirect_blocked"] = f"redirect blocked: {err}"
                     result["final_url"] = current
                 break
-            # Connect to the vetted IP literal with Host header + SNI preserved. httpx must not
-            # resolve the hostname again (prevents DNS-rebinding TOCTOU / SSRF).
-            request_url = parsed.copy_with(host=ips[0])
+            # Connect to each vetted IP literal with Host header + SNI preserved.
+            # httpx must not resolve the hostname again (prevents DNS-rebinding
+            # TOCTOU / SSRF). Trying multiple vetted addresses (IPv4 preferred)
+            # prevents a single unreachable CDN/edge address from turning a
+            # reachable site into a false probe error. The overall timeout is
+            # shared across addresses and redirect hops.
             hop_headers = {**req_headers, "Host": _host_header_for(parsed)}
             extensions = {"sni_hostname": host} if parsed.scheme == "https" else None
-            try:
-                resp = cl.get(request_url, headers=hop_headers, extensions=extensions)
-            except httpx.HTTPError as exc:
-                result["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            resp = None
+            last_error: str | None = None
+            for ip in ips[:MAX_PROBE_ADDRESSES]:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.05:
+                    last_error = last_error or "request timed out"
+                    break
+                request_url = parsed.copy_with(host=ip)
+                try:
+                    resp = cl.get(request_url, headers=hop_headers,
+                                  extensions=extensions, timeout=remaining)
+                    break
+                except httpx.HTTPError as exc:
+                    last_error = f"{type(exc).__name__}: {exc}"[:200]
+                    continue
+            if resp is None:
+                result["error"] = last_error or "no address responded"
                 break
             body = resp.content[:MAX_BODY_BYTES] if resp.content else b""
-            headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+            # Preserve distinct response header values while collapsing exact
+            # duplicate lines (common behind CDNs/reverse proxies).
+            grouped: dict[str, list[str]] = {}
+            for k, v in resp.headers.multi_items():
+                key, val = str(k).lower(), str(v)
+                bucket = grouped.setdefault(key, [])
+                if val not in bucket:
+                    bucket.append(val)
+            headers = {k: ", ".join(v) for k, v in grouped.items()}
             try:
                 raw_cookies = resp.headers.get_list("set-cookie")[:20]
             except Exception:  # pragma: no cover - defensive

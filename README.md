@@ -323,13 +323,13 @@ node data) and related assets linked to the target (edge label = relationship ty
 `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
 `Cross-Origin-Resource-Policy`, `Cross-Origin-Embedder-Policy`.
 
-* **Probing:** target host + resolved in-scope subdomains (shared 12-host cap). If
-  `http_analysis` ran in the same scan, the module reuses its stored `http_probe` HTTPS
-  evidence and direct (non-redirect) HTTP headers; otherwise (or when HTTP redirected) it
-  probes through `web_utils.probe_url` — HTTPS may follow only pinned/IP-validated,
-  in-scope redirects; plain HTTP is always requested with `follow_redirects=False` so HTTP
-  headers are assessed separately from HTTPS. Existing DNS-rebinding, private/metadata,
-  redirect-scope, timeout and response-size controls are unchanged.
+* **Probing:** target host + resolved in-scope subdomains (shared 12-host cap). Same-scan
+  stored `http_probe` HTTPS/direct-HTTP evidence is reused only when it contains a usable
+  response; failed/redirected/missing stored probes fall back to live probing. Each URL
+  tries up to 3 vetted addresses (IPv4 preferred) within one shared timeout budget and
+  pins Host/SNI; HTTPS may follow only in-scope redirects, plain HTTP never follows
+  redirects. Exact duplicate proxy/CDN response header values are collapsed before
+  evaluation/display (e.g. `X-Frame-Options: SAMEORIGIN` sent twice is one valid value).
 * **Rows:** `security_headers` table (one row per scan/hostname/scheme/header, unique
   constraint): present, observed value (bounded 500 chars), assessment
   (`correct` / `weak` / `missing` / `not_assessed` / `error`), severity, technical
@@ -349,9 +349,12 @@ node data) and related assets linked to the target (edge label = relationship ty
   `security_headers` is coverage-gated (not comparable when either scan did not complete
   the module), with added/removed/changed before→after values.
 * **UI:** dedicated **Security Headers** navigation tab (`/intel/security-headers`):
-  overview stat cards (total evaluated, correctly configured, missing, weakly configured,
-  not assessed/errors), severity breakdown, host/URL + text + assessment/header/severity/
-  scheme filters, assessment table, detail panel (observed value, technical explanation,
+  overview stat cards (headers assessed, correctly configured, missing, weakly
+  configured, not assessed, probe issues), a **Probe issues — headers unknown, not
+  missing** panel grouping unreachable host/scheme responses with failure reason, show/
+  hide error-row toggle, severity breakdown of assessed rows, host/URL + text + assessment/
+  header/severity/scheme filters, assessment table (probe-error rows show presence as
+  `unknown`, hidden by default), detail panel (observed value, technical explanation,
   impact, remediation, limitations, scan timestamp + scan ID) and lazy raw-evidence
   viewer, plus CSV/JSON export. Scan detail also renders the assessment table.
 

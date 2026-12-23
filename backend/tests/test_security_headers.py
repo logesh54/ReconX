@@ -172,6 +172,100 @@ def test_all_valid_configurations_and_severity_breakdown():
         assert res["severity"] == "info"
 
 
+def test_duplicate_identical_proxy_headers_are_collapsed():
+    # Cloudflare/reverse proxies often send identical duplicate header lines;
+    # httpx joins them with ", ". Exact duplicates must not weaken assessment.
+    assert sec.evaluate_header("x-content-type-options", "nosniff, nosniff", "https")["assessment"] == "correct"
+    assert sec.evaluate_header("x-frame-options", "SAMEORIGIN, SAMEORIGIN", "https")["assessment"] == "correct"
+    hsts = "max-age=31536000; includeSubDomains; preload, max-age=31536000; includeSubDomains; preload"
+    assert sec.evaluate_header("strict-transport-security", hsts, "https")["assessment"] == "correct"
+    assert sec.evaluate_header("referrer-policy", "strict-origin-when-cross-origin, strict-origin-when-cross-origin", "https")["assessment"] == "correct"
+    hsts_eval = sec.evaluate_header(
+        "strict-transport-security",
+        "max-age=31536000; includeSubDomains; preload, max-age=31536000",
+        "https",
+    )
+    assert hsts_eval["assessment"] == "correct" and hsts_eval["observed_value"] == "max-age=31536000; includeSubDomains; preload"
+    perm_eval = sec.evaluate_header(
+        "permissions-policy",
+        "geolocation=(), camera=(), camera=(), microphone=(), geolocation=()",
+        "https",
+    )
+    assert perm_eval["assessment"] == "correct" and perm_eval["observed_value"] == "geolocation=(), camera=(), microphone=()"
+    xcto = next(r for r in sec._assess_side("example.com", "https", {
+        "url": "https://example.com/", "final_url": "https://example.com/", "status": 200,
+        "headers": {"x-content-type-options": "nosniff, nosniff",
+                    "x-frame-options": "SAMEORIGIN, SAMEORIGIN"},
+    }) if r["header_name"] == "x-content-type-options")
+    assert xcto["observed_value"] == "nosniff"
+    # Genuinely conflicting values stay weak, not silently collapsed.
+    assert sec.evaluate_header("x-frame-options", "DENY, SAMEORIGIN", "https")["assessment"] == "weak"
+    assert web.dedupe_header_value("a, a, a") == "a"
+    assert web.dedupe_header_value("a, b") == "a, b"
+
+
+def test_security_headers_probe_falls_back_to_next_vetted_ip_and_dedupes_headers(monkeypatch):
+    target = validate_target("example.com")
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if "192.0.2.10" in str(request.url):
+            raise httpx.ConnectError("edge address unreachable", request=request)
+        return httpx.Response(200, headers=[
+            ("x-frame-options", "SAMEORIGIN"),
+            ("x-frame-options", "SAMEORIGIN"),
+            ("x-content-type-options", "nosniff"),
+            ("x-content-type-options", "nosniff"),
+            ("content-security-policy", "default-src 'self'"),
+        ])
+
+    monkeypatch.setattr(sec, "probe_url", REAL_SECURITY_HEADERS_PROBE_URL)
+    monkeypatch.setattr(web, "safe_resolve_ips",
+                        lambda host, **kw: (["192.0.2.10", "192.0.2.11"], None))
+    monkeypatch.setattr(web, "_new_client", lambda timeout: _mock_client(handler))
+    side = sec._live_side("example.com", "https", target)
+    assert side["status"] == 200 and side["error"] is None
+    assert seen == ["https://192.0.2.10/", "https://192.0.2.11/"]
+    assert side["headers"]["x-frame-options"] == "SAMEORIGIN"
+    assert side["headers"]["x-content-type-options"] == "nosniff"
+    rows = {r["header_name"]: r for r in sec._assess_side("example.com", "https", side)}
+    assert rows["x-frame-options"]["assessment"] == "correct"
+    assert rows["x-content-type-options"]["assessment"] == "correct"
+    assert rows["x-content-type-options"]["observed_value"] == "nosniff"
+
+
+def test_security_headers_retries_live_when_stored_http_probe_failed(client, monkeypatch):
+    from reconx.modules.builtin import http_analysis as http_mod
+
+    calls: list[str] = []
+
+    def failing_probe_host(host: str, *, target=None):
+        return {
+            "host": host,
+            "https": {"url": f"https://{host}/", "final_url": f"https://{host}/", "status": None,
+                      "error": "ReadTimeout: timed out", "headers": {}, "redirect_chain": []},
+            "http": {"url": f"http://{host}/", "final_url": f"http://{host}/", "status": None,
+                     "error": "ReadTimeout: timed out", "headers": {}, "redirect_chain": []},
+            "https_available": False, "http_available": False, "http_redirects_to_https": False,
+            "final_status": None, "uses_https": False, "server": None, "title": None, "security": None,
+        }
+
+    def counting_probe(url: str, **kwargs):
+        calls.append(url)
+        return _fake_security_probe_url(url, **kwargs)
+
+    monkeypatch.setattr(http_mod, "probe_host", failing_probe_host)
+    monkeypatch.setattr(sec, "probe_url", counting_probe)
+    scan = start_active(client, ["http_analysis", "security_headers"])
+    res = client.get(f"/api/scans/{scan['id']}/results").json()
+    rows = res["security_headers"]
+    https_rows = [r for r in rows if r["scheme"] == "https"]
+    assert https_rows and all(r["assessment"] != "error" for r in https_rows)
+    assert "https://example.com/" in calls
+    assert any(r["present"] and r["header_name"] == "content-security-policy" for r in https_rows)
+
+
 # --------------------------------------------------------------------------- runner
 def test_standalone_security_headers_assesses_https_and_http_separately(client):
     scan = start_active(client, ["security_headers"])
@@ -801,11 +895,12 @@ def test_built_frontend_contains_security_headers_tab():
     js = " ".join(p.read_text(errors="ignore") for p in assets.glob("*.js"))
     assert "intel/security-headers" in js
     for marker in (
-        "Security Headers", "Total headers evaluated", "Correctly configured", "Missing headers",
-        "Weakly configured", "Not assessed / errors", "Severity breakdown", "Header details",
+        "Security Headers", "Headers assessed", "Correctly configured", "Missing headers",
+        "Weakly configured", "Not assessed", "Probe issues", "Severity breakdown", "Header details",
         "Observed response value", "Technical explanation", "Security impact",
         "Recommended remediation", "Evidence viewer", "Scan timestamp", "Evidence loaded",
-        "Filter host or URL", "Header, value, explanation",
+        "Filter host or URL", "Header, value, explanation", "Show error rows",
+        "Probe issues — headers unknown, not missing",
     ):
         assert marker in js, marker
     page = (root / "frontend" / "src" / "pages" / "SecurityHeadersIntelPage.tsx").read_text()
