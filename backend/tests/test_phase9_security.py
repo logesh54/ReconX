@@ -969,6 +969,12 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     assert "/api/reports/file" not in api_src and "/api/reports/file" not in reports_src
     assert "download_url" in reports_src and "api.importBundle" in reports_src
     assert "api.createExport" in reports_src
+    graph_src = (src / "pages" / "GraphPage.tsx").read_text()
+    for marker in (
+        "Search graph nodes", "Graph explorer", "Selected node", "computeLayout",
+        "getViewportForBounds", "onNodeClick", "unresolved subdomain", "Directory (",
+    ):
+        assert marker in graph_src, marker
     # Auth/session tokens are never persisted to browser storage anywhere in src.
     for f in src.rglob("*.tsx"):
         text = f.read_text()

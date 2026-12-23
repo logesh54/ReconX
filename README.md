@@ -187,7 +187,7 @@ Phase 1 is live for: Dashboard (real aggregates from the DB), New Reconnaissance
 (form, target auto-detection, profile picker, passive/active mode with authorization
 confirmation modal, custom modules), Scan History (filters, live progress), Scan Detail
 (per-module timeline, counts, findings, evidence payloads, execution log, cancel),
-Infrastructure Graph (evidence-derived React Flow canvas with export), Reports (listing),
+Infrastructure Graph (evidence-derived React Flow canvas with searchable type filters, unresolved-subdomain toggle, clickable node details/connections, directory tab, deterministic layered layout, and JSON export), Reports (listing),
 Settings (allowlist, concurrency, optional API keys — write-only secrets, audit trail),
 About (tool availability matrix, modules, limitations). **Domain Intelligence**, **DNS
 Intelligence**, **Subdomain Discovery**, **IP Intelligence**, **WAF Detection**, **CDN

@@ -639,3 +639,32 @@ fallback is `7071–7080`. Fresh installs write `port = 7070` into
 changed (`port = 7070`), preserving custom port choices. Test
 `test_default_port_is_7070` added. Live test machine was not moved automatically; local
 update command updates config and restarts on 7070.
+
+
+## 15. Infrastructure graph usability upgrade (2026-12-22)
+
+Frontend-only improvement to `frontend/src/pages/GraphPage.tsx` (no graph API or
+authorization changes):
+
+- Deterministic layered layout (`computeLayout`) instead of a single radial cloud:
+  target → subdomains/related assets → IP addresses → ports/CDN/WAF/technology/
+  certificates, with columns wrapped at 12 rows to keep large scans navigable.
+- Unresolved subdomains are hidden by default when a scan has more than 25 (scan #18:
+  shows 10 of 259 nodes; badge explains the 249 hidden); search overrides the hidden
+  state, and the "Show N unresolved subdomains" toggle expands all 259 nodes without
+  errors.
+- Search box filters nodes across label, type, subtitle, and stored data; type chips
+  show counts and toggle visibility; "Fit view" uses `getViewportForBounds` against the
+  live canvas width for deterministic framing after the explorer panel opens or closes.
+- Clicking any graph node opens the “Graph explorer” Details panel with full node
+  content (not truncated), external/internal links, evidence-backed connections limited
+  to visible nodes (hidden connections counted), clickable connection rows, and a
+  Directory tab with clickable searchable node list.
+- Edge labels appear for tiny graphs or on hover/selection; selected node dims unrelated
+  nodes/edges while highlighting direct neighbors; minimap is sized to avoid covering
+  graph nodes; panel is collapsible side-by-side on desktop and stacked on narrow views.
+- Browser-verified on live scan #18 (259 nodes / 261 edges): initial fit, search
+  (`cloudflare.com` → 1 node), directory tab (10 entries), node click selection, Details
+  content, unresolved toggle (259 rendered), and panel-open refit (max node right edge
+  within canvas). Frontend `tsc --noEmit` and `npm run build` pass; targeted UI source
+  marker assertions added to `test_phase9_security.py`.
