@@ -34,6 +34,7 @@ export default function SubdomainsIntelPage() {
     useIntelScanResults<SubdomainSnapshot>(
       () => api.intelSubdomains(),
       (scanId) => api.intelSubdomains(scanId),
+      () => api.intelScanOptions("subdomains"),
     );
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "resolved" | "unresolved" | "wildcard">("all");

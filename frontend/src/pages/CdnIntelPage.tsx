@@ -52,6 +52,7 @@ export default function CdnIntelPage() {
     useIntelScanResults<CdnSnapshot>(
       () => api.intelCdn(),
       (scanId) => api.intelCdn(scanId),
+      () => api.intelScanOptions("cdn"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "detected" | "not_detected">("all");

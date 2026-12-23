@@ -63,6 +63,7 @@ interface IntelFetchResult<T> {
 export function useIntelScanResults<T extends IntelScanBase>(
   fetchAll: () => Promise<IntelFetchResult<T>>,
   fetchScan: (scanId: number) => Promise<IntelFetchResult<T>>,
+  fetchOptions?: () => Promise<{ items: TargetScanOption[] }>,
 ) {
   const [items, setItems] = useState<T[]>([]);
   const [options, setOptions] = useState<TargetScanOption[]>([]);
@@ -73,19 +74,22 @@ export function useIntelScanResults<T extends IntelScanBase>(
 
   const fetchAllRef = useRef(fetchAll);
   const fetchScanRef = useRef(fetchScan);
+  const fetchOptionsRef = useRef(fetchOptions);
   fetchAllRef.current = fetchAll;
   fetchScanRef.current = fetchScan;
+  fetchOptionsRef.current = fetchOptions;
   const selectedRef = useRef<number | null>(selected);
   selectedRef.current = selected;
 
   useEffect(() => {
     let stopped = false;
     setLoading(true);
-    fetchAllRef
-      .current()
-      .then((res) => {
+    const optionsRequest = fetchOptionsRef.current
+      ? fetchOptionsRef.current().then((res) => res.items)
+      : fetchAllRef.current().then((res) => buildTargetScanOptions(res.items));
+    optionsRequest
+      .then((nextOptions) => {
         if (stopped) return;
-        const nextOptions = buildTargetScanOptions(res.items);
         setOptions(nextOptions);
         setError(null);
         if (nextOptions.length === 0) {

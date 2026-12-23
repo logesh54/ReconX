@@ -66,6 +66,7 @@ export default function WafIntelPage() {
     useIntelScanResults<WafSnapshot>(
       () => api.intelWaf(),
       (scanId) => api.intelWaf(scanId),
+      () => api.intelScanOptions("waf"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "detected" | "not_detected">("all");

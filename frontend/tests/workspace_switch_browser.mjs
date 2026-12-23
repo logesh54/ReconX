@@ -256,7 +256,10 @@ async function main() {
     // Module page request under B carries B's client/project context.
     await evaluate(cdp, `document.querySelector('nav a[href="/intel/domain"]').click(); true`);
     await waitFor(cdp, "location.pathname === '/intel/domain'", "domain intelligence page");
-    await waitFor(cdp, `window.__fetchLog.some(x => x.url.includes('/api/intel/domain') && x.client === String(${clientB}) && x.project === String(${projectB}))`, "workspace B module request");
+    // With no scans in workspace B, the shared Target scan selector requests the
+    // workspace-scoped scan-options endpoint for the module page; either that or
+    // the unfiltered module request proves the page request carried B's context.
+    await waitFor(cdp, `window.__fetchLog.some(x => (x.url.includes('/api/intel/domain') || x.url.includes('/api/intel/scan-options/domain')) && x.client === String(${clientB}) && x.project === String(${projectB}))`, "workspace B module request");
     const moduleOk = await evaluate(cdp, `!document.body.innerText.includes('stale-a-marker.example')`);
     assert.equal(moduleOk, true);
     console.log(JSON.stringify({

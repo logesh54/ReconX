@@ -106,7 +106,12 @@ _CATEGORY_OVERRIDES = {
 _WHATWEB_SKIP = {"title", "ip", "country", "allow", "script", "html5", "uncommonheaders",
                  "meta-refresh-redirect", "redirectlocation", "email", "cookies",
                  "open-graph-protocol", "strict-transport-security", "content-security-policy",
-                 "x-frame-options", "x-content-type-options", "referrer-policy"}
+                 "x-frame-options", "x-content-type-options", "referrer-policy",
+                 # Header/security transports reported by WhatWeb are not technologies;
+                 # they are assessed in the Security Headers module.
+                 "httponly", "hsts", "x-ua-compatible", "x-xss-protection",
+                 "permissions-policy", "cross-origin-opener-policy",
+                 "cross-origin-resource-policy", "cross-origin-embedder-policy"}
 
 
 def categorize(name: str) -> str:

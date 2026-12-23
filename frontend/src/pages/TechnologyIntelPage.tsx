@@ -32,18 +32,29 @@ function evidenceSummary(ev: Record<string, unknown>): string[] {
     else if (typeof e.cookie_pattern === "string") out.push(`cookie ${e.cookie_pattern}`);
     else if (typeof e.body_pattern === "string") out.push(`body “${e.body_pattern}”`);
     else if (typeof e.meta_generator === "string") out.push(`meta generator “${e.meta_generator}”`);
-    else if (typeof e.tech === "string") out.push(`httpx tech ${e.tech}`);
+    else if (typeof e.html_pattern === "string") out.push(`HTML ${e.html_pattern}`);
+    else if (typeof e.measurement_id === "string") out.push(`measurement ${e.measurement_id}`);
+    else if (typeof e.asset === "string") {
+      const file = e.asset.split("/").pop() ?? e.asset;
+      out.push(`${String(e.marker ?? "asset")} @ ${file}`);
+    } else if (typeof e.tech === "string") out.push(`httpx tech ${e.tech}`);
     else if (typeof e.webserver === "string") out.push(`httpx webserver ${e.webserver}`);
   }
   if (out.length === 0) return sources.length ? [`sources: ${sources.join(", ")}`] : ["—"];
-  return out.slice(0, 3);
+  return out.slice(0, 4);
+}
+
+function hostSummary(i: TechnologySnapshot): string[] {
+  if (i.hosts && i.hosts.length) return i.hosts;
+  return i.url ? [i.url] : [];
 }
 
 export default function TechnologyIntelPage() {
   const { items, options, selected, setSelected, loading, error, refresh } =
     useIntelScanResults<TechnologySnapshot>(
-      () => api.intelTechnology(),
-      (scanId) => api.intelTechnology(scanId),
+      () => api.intelTechnology(null, false),
+      (scanId) => api.intelTechnology(scanId, true),
+      () => api.intelScanOptions("technology"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "confirmed" | "probable">("all");
@@ -52,7 +63,7 @@ export default function TechnologyIntelPage() {
     total: items.length,
     confirmed: items.filter((i) => i.confidence === "confirmed").length,
     probable: items.filter((i) => i.confidence === "probable").length,
-    names: new Set(items.map((i) => i.name.toLowerCase())).size,
+    urlHits: items.reduce((n, i) => n + (i.url_count ?? 1), 0),
   }), [items]);
 
   const filtered = useMemo(() => {
@@ -66,17 +77,20 @@ export default function TechnologyIntelPage() {
         (i.category ?? "").toLowerCase().includes(q) ||
         (i.url ?? "").toLowerCase().includes(q) ||
         (i.source ?? "").toLowerCase().includes(q) ||
-        (i.target ?? "").toLowerCase().includes(q)
+        (i.target ?? "").toLowerCase().includes(q) ||
+        (i.hosts ?? []).some((h) => h.toLowerCase().includes(q)) ||
+        (i.urls ?? []).some((u) => u.toLowerCase().includes(q))
       );
     });
   }, [items, query, filter]);
 
   const exportCsv = () => {
-    const header = ["name", "version", "category", "confidence", "source", "url", "target", "scan_id", "collected_at"];
+    const header = ["name", "version", "category", "confidence", "sources", "host_count", "hosts", "urls", "target", "scan_id", "collected_at"];
     const lines = [header.join(",")];
     for (const i of filtered) {
-      lines.push([i.name, i.version ?? "", i.category ?? "", i.confidence, i.source ?? "",
-        i.url ?? "", i.target ?? "", i.scan_id, i.collected_at ?? ""].map(csvEscape).join(","));
+      lines.push([i.name, i.version ?? "", i.category ?? "", i.confidence, (i.sources ?? [i.source ?? ""]).join("+"),
+        String(i.url_count ?? 1), (i.hosts ?? []).join(" "), (i.urls ?? [i.url ?? ""]).join(" "),
+        i.target ?? "", i.scan_id, i.collected_at ?? ""].map(csvEscape).join(","));
     }
     downloadBlob("reconx-technologies.csv", lines.join("\n") + "\n", "text/csv;charset=utf-8");
   };
@@ -87,7 +101,7 @@ export default function TechnologyIntelPage() {
     <>
       <PageHeader
         title="Technology Fingerprinting"
-        subtitle="Web servers, frameworks, CMS, languages and libraries from WhatWeb, httpx and built-in response rules — with evidence and confidence."
+        subtitle="Web servers, frameworks, CMS, languages and libraries from WhatWeb, httpx, response rules and JS/CSS bundles. The same technology seen on multiple hosts is grouped once with merged evidence and confidence."
       >
         <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
@@ -111,7 +125,7 @@ export default function TechnologyIntelPage() {
           options={options}
           selected={selected}
           onChange={setSelected}
-          countLabel={(n) => `${n} technology result${n === 1 ? "" : "s"}`}
+          countLabel={(n) => `${n} host detection${n === 1 ? "" : "s"}`}
         />
       )}
 
@@ -131,10 +145,10 @@ export default function TechnologyIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="Detections" value={stats.total} icon={Cpu} hint="detections (selected scan)" />
-            <StatCard label="Confirmed" value={stats.confirmed} icon={Cpu} hint="explicit header / generator meta" />
-            <StatCard label="Probable" value={stats.probable} icon={Cpu} hint="signature / body / cookie pattern" />
-            <StatCard label="Unique technologies" value={stats.names} icon={Cpu} hint="distinct names" />
+            <StatCard label="Technologies" value={stats.total} icon={Cpu} hint="unique names in selected scan" />
+            <StatCard label="Confirmed" value={stats.confirmed} icon={Cpu} hint="explicit header / generator meta / SDK" />
+            <StatCard label="Probable" value={stats.probable} icon={Cpu} hint="signature / asset / body pattern" />
+            <StatCard label="Host hits" value={stats.urlHits} icon={Cpu} hint="technology × host detections" />
           </div>
 
           <div className="card mb-4 flex flex-wrap items-center gap-3 p-4">
@@ -174,7 +188,7 @@ export default function TechnologyIntelPage() {
                 <tr>
                   <th>Technology</th>
                   <th>Category</th>
-                  <th>URL</th>
+                  <th>Hosts / URLs</th>
                   <th>Confidence</th>
                   <th>Source</th>
                   <th>Evidence</th>
@@ -196,7 +210,25 @@ export default function TechnologyIntelPage() {
                     <td className="align-top">
                       <span className="chip border-line bg-navy-900/60 text-[11px] text-slate-300">{i.category ?? "Other"}</span>
                     </td>
-                    <td className="align-top break-all font-mono text-[11px] text-slate-300">{i.url ?? "—"}</td>
+                    <td className="align-top">
+                      {(() => {
+                        const hosts = hostSummary(i);
+                        return (
+                          <div className="flex max-w-[260px] flex-wrap gap-1" title={(i.urls ?? [i.url ?? ""]).join("\n")}>
+                            {hosts.slice(0, 3).map((h) => (
+                              <span key={h} className="chip border-line bg-navy-900/60 font-mono text-[10px] text-slate-300">{h}</span>
+                            ))}
+                            {hosts.length > 3 && (
+                              <span className="chip border-line bg-navy-900/60 text-[10px] text-slate-400">+{hosts.length - 3} more</span>
+                            )}
+                            {(i.url_count ?? 1) > hosts.length && (
+                              <span className="text-[10px] text-slate-500">{i.url_count} URLs</span>
+                            )}
+                            {hosts.length === 0 && <span className="text-slate-500">—</span>}
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="align-top">
                       <span
                         className={`chip border ${
@@ -229,8 +261,9 @@ export default function TechnologyIntelPage() {
             </table>
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            “confirmed” = explicit Server / X-Powered-By header or generator meta tag; “probable” = signature match
-            (WhatWeb plugin, httpx rule, body/cookie pattern). Versions are recorded only when the source supplied one.
+            “confirmed” = explicit Server / X-Powered-By header, generator meta tag or SDK marker; “probable” = signature
+            match (WhatWeb plugin, httpx rule, asset/body/cookie pattern). Versions are recorded only when the source supplied
+            one. Rows are grouped by technology name across hosts; raw per-URL rows remain visible on the scan detail page.
           </p>
         </>
       )}

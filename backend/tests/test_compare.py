@@ -82,7 +82,7 @@ def test_compare_categories_added_removed_changed(client, monkeypatch):
                                       "evidence": {"tech": "Drupal", "webserver": "nginx"}})
         return out
 
-    def patched_fp(headers, body=None, set_cookies=None, url=None):
+    def patched_fp(headers, body=None, set_cookies=None, url=None, assets=None, **kwargs):
         cands = REAL_TECH_FINGERPRINT_HTTP(headers, body, set_cookies, url)
         out = []
         for c in cands:

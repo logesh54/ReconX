@@ -1245,6 +1245,7 @@ ROUTE_CLASSIFICATION: dict[tuple[str, str], str] = {
     ("GET", "/api/intel/waf"): "Authenticated and project-scoped",
     ("GET", "/api/intel/cdn"): "Authenticated and project-scoped",
     ("GET", "/api/intel/technology"): "Authenticated and project-scoped",
+    ("GET", "/api/intel/scan-options/{kind}"): "Authenticated and project-scoped",
     ("GET", "/api/intel/security-headers"): "Authenticated and project-scoped",
     ("GET", "/api/intel/tls"): "Authenticated and project-scoped",
     ("GET", "/api/intel/email"): "Authenticated and project-scoped",

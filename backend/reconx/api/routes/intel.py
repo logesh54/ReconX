@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...core.auth import record_access_denied
@@ -337,16 +339,145 @@ def _tech_item(r: Technology, scan: Scan | None) -> dict:
     return item
 
 
+CONFIDENCE_RANK_ORDER = {"confirmed": 2, "probable": 1}
+
+# WhatWeb meta/security plugins may exist in historical rows; they are not technologies.
+_NON_TECH_NAMES = {
+    "hsts", "httponly", "x-ua-compatible", "x-xss-protection", "strict-transport-security",
+    "content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy",
+    "permissions-policy", "cross-origin-opener-policy", "cross-origin-resource-policy",
+    "cross-origin-embedder-policy",
+}
+
+
+def _group_technologies(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse one row per host into one row per technology name for display.
+
+    The raw scan results keep one row per (url, technology) so evidence stays
+    attributable; the intelligence view groups the same technology across hosts,
+    keeps the strongest confidence/version, and lists every host/URL + evidence.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for item in items:
+        name = str(item.get("name") or "").strip()
+        if not name or name.lower() in _NON_TECH_NAMES:
+            continue
+        key = name.lower()
+        url = str(item.get("url") or "")
+        host = ""
+        if url:
+            try:
+                host = urlparse(url).hostname or ""
+            except ValueError:
+                host = ""
+        ev = item.get("evidence")
+        ev = ev if isinstance(ev, dict) else {}
+        src_list = [str(s) for s in (ev.get("sources") or []) if s]
+        raw_items = ev.get("evidence")
+        ev_items: list[Any] = raw_items if isinstance(raw_items, list) else []
+        if not src_list and item.get("source"):
+            src_list = str(item["source"]).split("+")
+        g = groups.get(key)
+        if g is None:
+            g = dict(item)
+            g["urls"] = [url] if url else []
+            g["hosts"] = [host] if host else []
+            g["sources"] = list(src_list)
+            g["evidence"] = {"sources": list(src_list), "evidence": list(ev_items[:8])}
+            groups[key] = g
+            order.append(key)
+            continue
+        if url and url not in g["urls"]:
+            g["urls"].append(url)
+        if host and host not in g["hosts"]:
+            g["hosts"].append(host)
+        # Prefer confirmed over probable, and keep a version when either row has one.
+        if CONFIDENCE_RANK_ORDER.get(item.get("confidence", ""), 0) > CONFIDENCE_RANK_ORDER.get(g.get("confidence", ""), 0):
+            for field in ("confidence", "category", "name", "id", "scan_id", "url", "collected_at"):
+                if item.get(field) not in (None, ""):
+                    g[field] = item[field]
+        if item.get("version") and not g.get("version"):
+            g["version"] = item["version"]
+        for s in src_list:
+            if s not in g["sources"]:
+                g["sources"].append(s)
+        seen_ev = {repr(x) for x in g["evidence"]["evidence"]}
+        for x in ev_items:
+            rp = repr(x)
+            if rp not in seen_ev and len(g["evidence"]["evidence"]) < 8:
+                g["evidence"]["evidence"].append(x)
+                seen_ev.add(rp)
+    out: list[dict[str, Any]] = []
+    for key in order:
+        g = groups[key]
+        g["source"] = "+".join(g["sources"]) if g["sources"] else g.get("source")
+        g["evidence"] = {"sources": g["sources"], "evidence": g["evidence"]["evidence"]}
+        g["url_count"] = len(g["urls"])
+        g["host_count"] = len(g["hosts"])
+        out.append(g)
+    # confirmed first, then alphabetical; stable and easy to scan in the UI
+    out.sort(key=lambda x: (-CONFIDENCE_RANK_ORDER.get(x.get("confidence", ""), 0), str(x.get("name", "")).lower()))
+    return out
+
+
+_INTEL_KIND_MODELS = {
+    "domain": Domain, "ip": IpAddress, "subdomains": Subdomain, "dns": DnsRecord,
+    "waf": WafDetection, "security-headers": SecurityHeader, "cdn": CdnDetection,
+    "technology": Technology, "tls": TlsCertificate, "email": EmailSecurity,
+    "related": RelatedAsset, "ports": OpenPort,
+}
+
+
+@router.get("/intel/scan-options/{kind}")
+def intel_scan_options(kind: str, request: Request = None, workspace=Depends(get_workspace),
+                       db: Session = Depends(get_db)) -> dict:
+    """Row counts for every scan in this workspace that has data for an intel tab.
+
+    Used by the shared Target scan selector so counts reflect the complete scan
+    (not just the rows that survived the latest-per-host view) and older scans
+    with overridden rows stay selectable.
+    """
+    model = _INTEL_KIND_MODELS.get(kind)
+    if model is None:
+        _not_found("Unknown intelligence kind")
+    time_col = getattr(model, "collected_at", None) or getattr(model, "created_at", None)
+    stmt = select(model.scan_id, func.count(model.id))
+    if time_col is not None:
+        stmt = stmt.add_columns(func.max(time_col))
+    stmt = stmt.where(*_tw(model, workspace)).group_by(model.scan_id)
+    rows = db.execute(stmt).all()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        sid, count = row[0], row[1]
+        collected = row[2] if len(row) > 2 else None
+        scan = db.get(Scan, int(sid))
+        if scan is None or scan.client_id != workspace.client_id or scan.project_id != workspace.project_id:
+            continue
+        items.append({
+            "scan_id": int(sid),
+            "target": scan.target_value,
+            "count": int(count),
+            "scan_created_at": iso(scan.created_at),
+            "collected_at": iso(collected) if collected else None,
+        })
+    items.sort(key=lambda x: (x["scan_created_at"] or "", x["scan_id"]), reverse=True)
+    return {"items": items}
+
+
 @router.get("/intel/technology")
 def intel_technology(limit: int = Query(1000, ge=1, le=5000), target: str | None = Query(None, max_length=253),
-                     scan_id: int | None = Query(None, ge=1), request: Request = None,
+                     scan_id: int | None = Query(None, ge=1), group: bool = Query(False),
+                     request: Request = None,
                      workspace=Depends(get_workspace), db: Session = Depends(get_db)) -> dict:
     if scan_id is not None:
         scan = _ws_scan(db, workspace, scan_id, request)
         rows = db.scalars(select(Technology).where(Technology.scan_id == scan_id, *_tw(Technology, workspace))
                           .order_by(Technology.id)).all()
-        return {"items": [_tech_item(r, scan) for r in rows[:limit]],
-                "scan_id": scan_id, "target": scan.target_value}
+        items = [_tech_item(r, scan) for r in rows]
+        if group:
+            items = _group_technologies(items)
+        return {"items": items[:limit], "scan_id": scan_id, "target": scan.target_value}
     items: list[dict] = []
     seen: set[tuple[str, str]] = set()
     scan_ids = list(db.scalars(
@@ -366,9 +497,11 @@ def intel_technology(limit: int = Query(1000, ge=1, le=5000), target: str | None
                 continue
             seen.add(key)
             items.append(_tech_item(r, scan))
-            if len(items) >= limit:
+            if not group and len(items) >= limit:
                 return {"items": items}
-    return {"items": items}
+    if group:
+        items = _group_technologies(items)
+    return {"items": items[:limit]}
 
 
 def _security_header_item(r: SecurityHeader, scan: Scan | None) -> dict:

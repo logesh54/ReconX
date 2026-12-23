@@ -243,8 +243,21 @@ export const api = {
     request<{ items: CdnSnapshot[] }>("GET", intelPath("/api/intel/cdn", scanId)),
   intelSecurityHeaders: (scanId?: number | null) =>
     request<{ items: SecurityHeaderSnapshot[] }>("GET", intelPath("/api/intel/security-headers", scanId)),
-  intelTechnology: (scanId?: number | null) =>
-    request<{ items: TechnologySnapshot[] }>("GET", intelPath("/api/intel/technology", scanId)),
+  intelScanOptions: (kind: string) =>
+    request<{
+      items: {
+        scan_id: number;
+        target: string;
+        count: number;
+        scan_created_at: string | null;
+        collected_at: string | null;
+      }[];
+    }>("GET", `/api/intel/scan-options/${kind}`),
+  intelTechnology: (scanId?: number | null, group = true) =>
+    request<{ items: TechnologySnapshot[] }>(
+      "GET",
+      `${intelPath("/api/intel/technology", scanId)}${group ? `${scanId ? "&" : "?"}group=1` : ""}`,
+    ),
   intelTls: (scanId?: number | null) =>
     request<{ items: TlsSnapshot[] }>("GET", intelPath("/api/intel/tls", scanId)),
   intelEmail: (scanId?: number | null) =>

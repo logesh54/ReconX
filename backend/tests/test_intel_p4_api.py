@@ -190,3 +190,26 @@ def test_phase4_active_profile_requires_authorization(client):
     assert [m["name"] for m in created["modules"]] == [
         "scope_check", "subdomain_discovery", "http_analysis", "security_headers",
         "tech_fingerprint", "cdn_detection", "waf_detection", "tls_analysis", "port_service"]
+
+
+def test_intel_scan_options_counts_match_full_scans(client):
+    scan = run_chain(client)
+    checks = {
+        "subdomains": "/api/intel/subdomains", "ip": "/api/intel/ip",
+        "technology": "/api/intel/technology", "waf": "/api/intel/waf",
+        "cdn": "/api/intel/cdn",
+    }
+    opts_res = client.get("/api/intel/scan-options/technology")
+    assert opts_res.status_code == 200
+    for kind, path in checks.items():
+        full = client.get(path, params={"scan_id": scan["id"]})
+        assert full.status_code == 200, path
+        rows = full.json()["items"]
+        opts = client.get(f"/api/intel/scan-options/{kind}").json()["items"]
+        item = next(o for o in opts if o["scan_id"] == scan["id"])
+        assert item["count"] == len(rows), (kind, item, len(rows))
+        assert item["target"] == "example.com" and item["scan_created_at"] and item["collected_at"]
+        # newest scan first
+        assert [o["scan_id"] for o in opts] == sorted([o["scan_id"] for o in opts], reverse=True)
+    bad = client.get("/api/intel/scan-options/not-a-kind")
+    assert bad.status_code == 404 and bad.json()["detail"]["code"] == "not_found"

@@ -34,6 +34,7 @@ export default function DomainIntelPage() {
     useIntelScanResults<DomainSnapshot>(
       () => api.intelDomain(),
       (scanId) => api.intelDomain(scanId),
+      () => api.intelScanOptions("domain"),
     );
   const [query, setQuery] = useState("");
 

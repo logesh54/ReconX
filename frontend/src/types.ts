@@ -928,4 +928,9 @@ export interface SecurityHeaderSnapshot extends SecurityHeaderRow {
 export interface TechnologySnapshot extends TechnologyRow {
   target: string | null;
   scan_created_at: string | null;
+  urls?: string[];
+  hosts?: string[];
+  sources?: string[];
+  url_count?: number;
+  host_count?: number;
 }

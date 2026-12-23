@@ -45,6 +45,7 @@ export default function IpIntelPage() {
     useIntelScanResults<IpSnapshot>(
       () => api.intelIp(),
       (scanId) => api.intelIp(scanId),
+      () => api.intelScanOptions("ip"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "asn" | "cloud" | "hosting">("all");

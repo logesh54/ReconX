@@ -181,7 +181,7 @@ full sidebar structure from the specification:
 Dashboard · New Reconnaissance · Scan History · Domain Intelligence · IP Intelligence ·
 Subdomain Discovery · DNS Intelligence · WAF Detection · CDN Detection · Technology
 Fingerprinting · TLS/SSL Analysis · Email Security · Related Assets · Infrastructure
-Graph · Reports · Settings · About ReconX. Every intelligence page (Domain/IP/Subdomains/WAF/Security Headers/CDN/Technology/TLS/Email/Related, plus DNS) has a shared Target scan selector showing target — scan #id (result count, date); selecting a scan loads that scan's complete results and updates stats, filters, and CSV/JSON exports.
+Graph · Reports · Settings · About ReconX. Every intelligence page (Domain/IP/Subdomains/WAF/Security Headers/CDN/Technology/TLS/Email/Related, plus DNS) has a shared Target scan selector showing target — scan #id (result count, date); selecting a scan loads that scan's complete results and updates stats, filters, and CSV/JSON exports. Scan-selector counts come from `/api/intel/scan-options/{kind}` (complete per-scan row counts, including older scans whose rows were overridden in the latest-per-host view), so the number shown always matches the rows loaded. The Technology tab groups the same technology once across hosts (`?group=1`), lists all hostnames/URLs, merges evidence (headers, HTML patterns, SDK markers, JS/CSS asset names and versions), drops non-technology WhatWeb flag plugins, and keeps raw per-URL rows on the scan detail/report results.
 
 Phase 1 is live for: Dashboard (real aggregates from the DB), New Reconnaissance
 (form, target auto-detection, profile picker, passive/active mode with authorization

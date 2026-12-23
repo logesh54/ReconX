@@ -843,3 +843,62 @@ Open Graph, Priority Hints, HTTP/3** — covering the full Wappalyzer screenshot
 (plus Tailwind/Vite/Twitter Cards). Tests: `test_tech_fingerprint.py` +
 `test_http_analysis.py` 61 passed (incl. new asset pipeline, followup resolution, body
 capture tests). Existing scan rows are historical; rerun the scan to apply the new engine.
+
+
+## 21. Full-tab QA scan and corrections (2026-12-23)
+
+A full authorized active scan (`#22`) was run against `orgintel360.com` with every
+registered module (scope validation → domain/RDAP → DNS → subdomains → IP → HTTP →
+security headers → technology → CDN → WAF → TLS → email → ports → related assets).
+All 14 modules completed in 6m34s: 3 subdomains, 8 IPs, 12 open ports (3 Cloudflare
+IPs × 4 ports), 4 certificates, 72 security-header rows (54 assessed + 18 plain-HTTP
+timeout error rows), 32 raw technology detections, 5 related assets, 35 findings.
+A report bundle (22 files: CSV/JSON/XLSX/PDF/HTML) and a signed project export ZIP
+(manifest + bundle) were generated and downloaded successfully.
+
+### Corrections made during QA
+- **Technology tab repeated rows across hosts** — raw rows are one per (URL,
+  technology), so the tab showed Cloudflare ×3, HSTS ×3, HttpOnly ×3, etc. and
+  looked noisier than Wappalyzer. Added `/api/intel/technology?group=1`:
+  groups by name, chooses the strongest confidence/version, and unions hosts, URLs,
+  sources and up to 8 evidence items; non-technology WhatWeb plugins (`HSTS`,
+  `HttpOnly`, `X-UA-Compatible`, `X-XSS-Protection`, header plugins) are filtered
+  from the grouped view and from new WhatWeb parses (raw `whatweb_raw` evidence is
+  unchanged). The Technology page now shows one row per technology with all hosts,
+  host-hit stats, asset/marker evidence and CSV/JSON exports; raw `/api/scans/{id}/
+  results` rows remain per-URL for evidence and report exports.
+- **Technology evidence hidden asset markers** — `evidenceSummary` now renders
+  `html_pattern`, `measurement_id`, asset file + marker (PostHog SDK @ index-…js,
+  Lenis/Locomotive versions, Framer Motion runtime, Tailwind/Radix CSS) instead of
+  falling back to `sources: httpx`.
+- **Scan-selector counts could disagree with loaded rows** — options were built
+  from the latest-per-host view, so old scan #5 claimed 137 hostnames while 250
+  subdomains loaded, and scan #12 claimed 1 certificate while 2 loaded. Added
+  `GET /api/intel/scan-options/{kind}` returning complete row counts for every
+  scan in the workspace (domain/ip/subdomains/dns/waf/security-headers/cdn/
+  technology/tls/email/related/ports), and the shared selector now uses it. Counts
+  now match loaded rows (e.g. scan #5 = 250 hostnames, scan #12 = 2 certificates)
+  and historical scans with overridden rows remain selectable.
+- **Security headers revalidated** — scan #22's HTTPS orgintel360.com rows show
+  5 correct, 3 missing (COOP/CORP/COEP), 1 weak (CSP `unsafe-inline`) and zero
+  errors; duplicate proxy header lines are already normalized. The only errors are
+  the two unreachable plain-HTTP URLs (`orgintel360.com`, `www`), shown in the
+  Probe issues panel as "unknown, not missing", hidden by default with an explicit
+  Show error rows toggle and scheme/assessment filters. Confirmed working as
+  designed rather than a false "header missing".
+
+### Tabs verified in browser after fixes (no console exceptions or failed fetches)
+Dashboard (real aggregates), New Scan (invalid-target format error; active
+authorization checkbox; submitted passive quick scan → Scan #23 completed),
+Scan History (search + status filters), Scan Detail (running → completed, 14/14
+modules, per-module counts), all 11 intelligence pages (shared selector switching
+targets; DNS native selector; filter chips; search; Details panels for security
+headers + related assets; CSV/JSON downloads), Infrastructure Graph (37 nodes/54
+edges for scan #22, 4 deduplicated port nodes, node click content + connections,
+search, Directory list, fit, JSON export), Scan Comparison (base/newer results
+with explicit "not compared" reasons), Reports (generated report bundle for scan
+#22, downloaded JSON/HTML, project export ZIP downloaded), Settings, About (12/12
+tools available). Frontend rebuilt; full backend suite **731 passed** (including the p4/p6 group/scan-options
+tests, route-classification audit and the workspace-switch browser test; the browser test
+now accepts the selector's `/api/intel/scan-options/domain` request for an empty
+workspace). TypeScript `--noEmit` clean; production build updated.

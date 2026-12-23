@@ -62,6 +62,7 @@ export default function SecurityHeadersIntelPage() {
     useIntelScanResults<SecurityHeaderSnapshot>(
       () => api.intelSecurityHeaders(),
       (scanId) => api.intelSecurityHeaders(scanId),
+      () => api.intelScanOptions("security-headers"),
     );
   const [hostQuery, setHostQuery] = useState("");
   const [query, setQuery] = useState("");

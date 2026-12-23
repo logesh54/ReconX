@@ -296,6 +296,7 @@ export default function RelatedAssetsIntelPage() {
     useIntelScanResults<RelatedAssetSnapshot>(
       () => api.intelRelated(),
       (scanId) => api.intelRelated(scanId),
+      () => api.intelScanOptions("related"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<RelFilter>("all");

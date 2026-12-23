@@ -189,3 +189,38 @@ def test_p6_graph_enrichment_cdn_waf_tech_tls(client):
     assert ("served_via_cdn", "cdn:Cloudflare") in labels
     assert ("protected_by_waf", "waf:Cloudflare") in labels
     assert any(lbl == "uses_technology" for lbl, _ in labels)
+
+
+def test_intel_technology_grouped_across_hosts(client):
+    scan = create_scan(client, ["subdomain_discovery", "http_analysis", "tech_fingerprint"],
+                       mode="active", authorized=True)
+    raw = client.get("/api/intel/technology", params={"scan_id": scan["id"]}).json()["items"]
+    assert len(raw) == 12
+    grouped_res = client.get("/api/intel/technology", params={"scan_id": scan["id"], "group": 1})
+    assert grouped_res.status_code == 200
+    grouped = grouped_res.json()["items"]
+    names = [i["name"].lower() for i in grouped]
+    assert len(names) == len(set(names))
+    assert len(grouped) < len(raw)
+    raw_names = {i["name"].lower() for i in raw}
+    assert set(names) == raw_names
+    raw_counts: dict[str, set[str]] = {}
+    for row in raw:
+        raw_counts.setdefault(row["name"].lower(), set()).add(row["url"])
+    for item in grouped:
+        key = item["name"].lower()
+        assert item["host_count"] == len(item["hosts"])
+        assert item["url_count"] == len(item["urls"])
+        assert set(item["urls"]) == raw_counts[key]
+        assert item["urls"] and item["hosts"] and item["sources"]
+        assert isinstance(item["evidence"]["evidence"], list)
+        assert item["confidence"] in ("confirmed", "probable")
+        assert item["source"] == "+".join(item["sources"])
+    cf = next(i for i in grouped if i["name"] == "Cloudflare")
+    assert cf["confidence"] == "confirmed"
+    assert cf["sources"] and "whatweb" in cf["sources"]
+    assert "api.example.com" in cf["hosts"]
+    # Generic latest view stays compatible, grouped view also filters by target.
+    latest_grouped = client.get("/api/intel/technology", params={"group": 1}).json()["items"]
+    assert len({i["name"].lower() for i in latest_grouped}) == len(latest_grouped)
+    assert client.get("/api/intel/technology", params={"target": "other.test", "group": 1}).json()["items"] == []

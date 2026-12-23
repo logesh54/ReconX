@@ -99,6 +99,7 @@ export default function TlsIntelPage() {
     useIntelScanResults<TlsSnapshot>(
       () => api.intelTls(),
       (scanId) => api.intelTls(scanId),
+      () => api.intelScanOptions("tls"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "expired" | "expiring" | "mismatch" | "legacy" | "hsts_missing">("all");

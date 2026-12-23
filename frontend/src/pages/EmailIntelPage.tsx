@@ -74,6 +74,7 @@ export default function EmailIntelPage() {
     useIntelScanResults<EmailSnapshot>(
       () => api.intelEmail(),
       (scanId) => api.intelEmail(scanId),
+      () => api.intelScanOptions("email"),
     );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "exposed" | "dmarc_missing" | "spf_missing" | "clean">("all");

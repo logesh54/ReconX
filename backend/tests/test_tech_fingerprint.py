@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -275,6 +276,14 @@ def test_parse_whatweb_plugins_and_garbage():
     assert REAL_TECH_PARSE_WHATWEB("") == []
     assert REAL_TECH_PARSE_WHATWEB("not json at all") == []
     assert parse_whatweb_json('[{"plugins": {"HTTPServer": {"string": ["Microsoft-IIS/10.0"]}}}]')[0]["name"] == "Microsoft IIS"
+    flags = parse_whatweb_json(json.dumps([{"plugins": {
+        "HTTPServer": {"string": ["cloudflare"]},
+        "HSTS": {"string": ["max-age=31536000"]},
+        "HttpOnly": {"string": ["__cf_bm"]},
+        "X-UA-Compatible": {"string": ["IE=Edge"]},
+        "X-XSS-Protection": {"string": ["1; mode=block"]},
+    }}]))
+    assert [c["name"] for c in flags] == ["Cloudflare"]
 
 
 def test_parse_httpx_cli_json():
