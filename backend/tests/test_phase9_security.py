@@ -975,6 +975,18 @@ def test_frontend_assets_and_source_cover_phase9_controls():
         "getViewportForBounds", "onNodeClick", "unresolved subdomain", "Directory (",
     ):
         assert marker in graph_src, marker
+    # Every intelligence page (except DNS, which has its own scan selector) uses the
+    # shared target/scan picker so users can choose a particular scan's results.
+    for page in (
+        "DomainIntelPage.tsx", "IpIntelPage.tsx", "SubdomainsIntelPage.tsx",
+        "WafIntelPage.tsx", "SecurityHeadersIntelPage.tsx", "CdnIntelPage.tsx",
+        "TechnologyIntelPage.tsx", "TlsIntelPage.tsx", "EmailIntelPage.tsx",
+        "RelatedAssetsIntelPage.tsx",
+    ):
+        text = (src / "pages" / page).read_text()
+        assert "TargetScanSelect" in text, page
+        assert "useIntelScanResults" in text, page
+        assert "options={options}" in text and "selected={selected" in text, page
     # Auth/session tokens are never persisted to browser storage anywhere in src.
     for f in src.rglob("*.tsx"):
         text = f.read_text()

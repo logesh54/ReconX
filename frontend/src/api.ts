@@ -48,6 +48,10 @@ export class ApiError extends Error {
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+function intelPath(path: string, scanId?: number | null): string {
+  return scanId != null ? `${path}?scan_id=${scanId}` : path;
+}
+
 let csrfToken: string | null = null;
 let workspace: { clientId: number; projectId: number } | null = null;
 let generation = 0;
@@ -225,20 +229,30 @@ export const api = {
   compareScans: (baseId: number, otherId: number) =>
     request<CompareResult>("GET", `/api/scans/${baseId}/compare/${otherId}`),
 
-  intelDomain: () => request<{ items: DomainSnapshot[] }>("GET", "/api/intel/domain"),
+  intelDomain: (scanId?: number | null) =>
+    request<{ items: DomainSnapshot[] }>("GET", intelPath("/api/intel/domain", scanId)),
   intelDns: () => request<{ items: DnsSummaryItem[] }>("GET", "/api/intel/dns"),
   intelDnsScan: (scanId: number) => request<DnsDetail>("GET", `/api/intel/dns/${scanId}`),
-  intelSubdomains: () => request<{ items: SubdomainSnapshot[] }>("GET", "/api/intel/subdomains"),
-  intelIp: () => request<{ items: IpSnapshot[] }>("GET", "/api/intel/ip"),
-  intelWaf: () => request<{ items: WafSnapshot[] }>("GET", "/api/intel/waf"),
-  intelCdn: () => request<{ items: CdnSnapshot[] }>("GET", "/api/intel/cdn"),
-  intelSecurityHeaders: () =>
-    request<{ items: SecurityHeaderSnapshot[] }>("GET", "/api/intel/security-headers"),
-  intelTechnology: () => request<{ items: TechnologySnapshot[] }>("GET", "/api/intel/technology"),
-  intelTls: () => request<{ items: TlsSnapshot[] }>("GET", "/api/intel/tls"),
-  intelEmail: () => request<{ items: EmailSnapshot[] }>("GET", "/api/intel/email"),
-  intelPorts: () => request<{ items: OpenPortSnapshot[] }>("GET", "/api/intel/ports"),
-  intelRelated: () => request<{ items: RelatedAssetSnapshot[] }>("GET", "/api/intel/related"),
+  intelSubdomains: (scanId?: number | null) =>
+    request<{ items: SubdomainSnapshot[] }>("GET", intelPath("/api/intel/subdomains", scanId)),
+  intelIp: (scanId?: number | null) =>
+    request<{ items: IpSnapshot[] }>("GET", intelPath("/api/intel/ip", scanId)),
+  intelWaf: (scanId?: number | null) =>
+    request<{ items: WafSnapshot[] }>("GET", intelPath("/api/intel/waf", scanId)),
+  intelCdn: (scanId?: number | null) =>
+    request<{ items: CdnSnapshot[] }>("GET", intelPath("/api/intel/cdn", scanId)),
+  intelSecurityHeaders: (scanId?: number | null) =>
+    request<{ items: SecurityHeaderSnapshot[] }>("GET", intelPath("/api/intel/security-headers", scanId)),
+  intelTechnology: (scanId?: number | null) =>
+    request<{ items: TechnologySnapshot[] }>("GET", intelPath("/api/intel/technology", scanId)),
+  intelTls: (scanId?: number | null) =>
+    request<{ items: TlsSnapshot[] }>("GET", intelPath("/api/intel/tls", scanId)),
+  intelEmail: (scanId?: number | null) =>
+    request<{ items: EmailSnapshot[] }>("GET", intelPath("/api/intel/email", scanId)),
+  intelPorts: (scanId?: number | null) =>
+    request<{ items: OpenPortSnapshot[] }>("GET", intelPath("/api/intel/ports", scanId)),
+  intelRelated: (scanId?: number | null) =>
+    request<{ items: RelatedAssetSnapshot[] }>("GET", intelPath("/api/intel/related", scanId)),
 
   // ---------------------------------------------------------------- admin / RBAC
   accessibleClients: () =>

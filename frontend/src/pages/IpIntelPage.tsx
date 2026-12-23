@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cloud, Download, Globe2, PlusCircle, RefreshCw, Search, Server } from "lucide-react";
 import { api } from "../api";
 import type { IpSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -40,27 +41,13 @@ function HostingBadges({ row }: { row: IpSnapshot }) {
 }
 
 export default function IpIntelPage() {
-  const [items, setItems] = useState<IpSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<IpSnapshot>(
+      () => api.intelIp(),
+      (scanId) => api.intelIp(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "asn" | "cloud" | "hosting">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelIp();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => ({
     total: items.length,
@@ -111,9 +98,9 @@ export default function IpIntelPage() {
     <>
       <PageHeader
         title="IP Intelligence"
-        subtitle="Latest snapshot per IP: RDAP network registration, Team Cymru ASN/BGP prefix, reverse DNS and heuristic cloud/hosting indicators."
+        subtitle="Snapshot for the selected target scan: RDAP network registration, Team Cymru ASN/BGP prefix, reverse DNS and heuristic cloud/hosting indicators."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -128,6 +115,16 @@ export default function IpIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="ip-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} IP address${n === 1 ? "" : "es"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading IP intelligence…" />
@@ -145,7 +142,7 @@ export default function IpIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="IP addresses" value={stats.total} icon={Server} hint="unique addresses (latest snapshot)" />
+            <StatCard label="IP addresses" value={stats.total} icon={Server} hint="unique addresses (selected scan)" />
             <StatCard label="ASN identified" value={stats.withAsn} icon={NetworkIcon} hint="Team Cymru / RDAP origin AS" />
             <StatCard label="Cloud / hosting" value={stats.hosting} icon={Cloud} hint="heuristic indicator — not ownership proof" />
             <StatCard label="Cloud providers" value={stats.providers} icon={Cloud}

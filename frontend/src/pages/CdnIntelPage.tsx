@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cloud, Download, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { CdnSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -47,27 +48,13 @@ function candidateNames(ev: Record<string, unknown>): string[] {
 }
 
 export default function CdnIntelPage() {
-  const [items, setItems] = useState<CdnSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<CdnSnapshot>(
+      () => api.intelCdn(),
+      (scanId) => api.intelCdn(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "detected" | "not_detected">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelCdn();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => ({
     hosts: items.length,
@@ -112,7 +99,7 @@ export default function CdnIntelPage() {
         title="CDN Detection"
         subtitle="CDN provider indicators from DNS CNAME patterns, response headers and ASN/ownership naming — never an origin-IP claim."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -127,6 +114,16 @@ export default function CdnIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="cdn-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} host${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading CDN detections…" />
@@ -144,7 +141,7 @@ export default function CdnIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="Hostnames" value={stats.hosts} icon={Cloud} hint="latest evaluation per hostname" />
+            <StatCard label="Hostnames" value={stats.hosts} icon={Cloud} hint="evaluated hosts (selected scan)" />
             <StatCard label="CDN detected" value={stats.detected} icon={Cloud} hint="CNAME/header confirmed or ownership probable" />
             <StatCard label="CDN providers" value={stats.providers} icon={Cloud} hint="distinct providers" />
             <StatCard label="No CDN evidence" value={stats.notDetected} icon={Cloud} hint="no matching indicators" />

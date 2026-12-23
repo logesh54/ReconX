@@ -181,7 +181,7 @@ full sidebar structure from the specification:
 Dashboard · New Reconnaissance · Scan History · Domain Intelligence · IP Intelligence ·
 Subdomain Discovery · DNS Intelligence · WAF Detection · CDN Detection · Technology
 Fingerprinting · TLS/SSL Analysis · Email Security · Related Assets · Infrastructure
-Graph · Reports · Settings · About ReconX.
+Graph · Reports · Settings · About ReconX. Every intelligence page (Domain/IP/Subdomains/WAF/Security Headers/CDN/Technology/TLS/Email/Related, plus DNS) has a shared Target scan selector showing target — scan #id (result count, date); selecting a scan loads that scan's complete results and updates stats, filters, and CSV/JSON exports.
 
 Phase 1 is live for: Dashboard (real aggregates from the DB), New Reconnaissance
 (form, target auto-detection, profile picker, passive/active mode with authorization

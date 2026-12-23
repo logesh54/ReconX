@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, PlusCircle, RefreshCw, Search, ShieldAlert } from "lucide-react";
 import { api } from "../api";
 import type { WafSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -61,27 +62,13 @@ function hostOf(url: string): string {
 }
 
 export default function WafIntelPage() {
-  const [items, setItems] = useState<WafSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<WafSnapshot>(
+      () => api.intelWaf(),
+      (scanId) => api.intelWaf(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "detected" | "not_detected">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelWaf();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => {
     const urls = new Set(items.map((i) => i.url));
@@ -128,7 +115,7 @@ export default function WafIntelPage() {
         title="WAF Detection"
         subtitle="Web application firewall fingerprinting from wafw00f signatures plus provider-specific response headers — confirmed vs probable is labelled."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -143,6 +130,16 @@ export default function WafIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="waf-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} URL result${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading WAF detections…" />
@@ -160,7 +157,7 @@ export default function WafIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="URLs evaluated" value={stats.urls} icon={ShieldAlert} hint="latest evaluation per URL" />
+            <StatCard label="URLs evaluated" value={stats.urls} icon={ShieldAlert} hint="evaluated URLs (selected scan)" />
             <StatCard label="With WAF" value={stats.detectedUrls} icon={ShieldAlert} hint="signature or header signal" />
             <StatCard label="WAF providers" value={stats.providers} icon={ShieldAlert} hint="distinct confirmed/probable providers" />
             <StatCard label="No detection" value={stats.notDetected} icon={ShieldAlert} hint="no wafw00f / header evidence" />

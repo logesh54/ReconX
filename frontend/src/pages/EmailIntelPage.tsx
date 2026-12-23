@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, Mail, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { EmailSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -69,27 +70,13 @@ function hasExposure(ev: EmailSnapshot): boolean {
 }
 
 export default function EmailIntelPage() {
-  const [items, setItems] = useState<EmailSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<EmailSnapshot>(
+      () => api.intelEmail(),
+      (scanId) => api.intelEmail(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "exposed" | "dmarc_missing" | "spf_missing" | "clean">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelEmail();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => {
     const exposures = items.filter((e) => hasExposure(e)).length;
@@ -143,7 +130,7 @@ export default function EmailIntelPage() {
         title="Email Security"
         subtitle="SPF, DMARC, DKIM selectors, MX and DNSSEC delegation from passive DNS — record facts vs exposure observations are labelled."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -158,6 +145,16 @@ export default function EmailIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="email-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} email ${n === 1 ? "analysis" : "analyses"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading email security analyses…" />
@@ -175,7 +172,7 @@ export default function EmailIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Domains" value={stats.domains} icon={Mail} hint="latest analysis per domain" />
+            <StatCard label="Domains" value={stats.domains} icon={Mail} hint="analyses (selected scan)" />
             <StatCard label="DMARC enforced" value={stats.dmarcEnforced} icon={Mail} hint="reject / quarantine" />
             <StatCard label="DMARC missing/none" value={stats.dmarcMissing} icon={Mail} hint="no record or monitor-only" />
             <StatCard label="SPF strict (-all)" value={stats.spfStrict} icon={Mail} hint="hardfail, no record issues" />

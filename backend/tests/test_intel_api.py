@@ -54,6 +54,14 @@ def test_intel_domain_latest_snapshot_per_domain(client):
     only = client.get("/api/intel/domain", params={"target": "example.org"}).json()["items"]
     assert len(only) == 1 and only[0]["name"] == "example.org"
 
+    # scan_id selects one particular scan's snapshot, including older scans for the same target
+    old = client.get("/api/intel/domain", params={"scan_id": s1["id"]}).json()
+    assert old["scan_id"] == s1["id"] and old["target"] == "example.com"
+    assert len(old["items"]) == 1 and old["items"][0]["scan_id"] == s1["id"]
+    assert old["items"][0]["name"] == "example.com" and old["items"][0]["target"] == "example.com"
+    missing = client.get("/api/intel/domain", params={"scan_id": 999999})
+    assert missing.status_code == 404
+
     s1_scan = client.get(f"/api/scans/{s1['id']}").json()
     assert s1_scan["status"] == "completed"
 

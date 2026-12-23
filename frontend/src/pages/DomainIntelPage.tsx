@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ExternalLink,
@@ -12,6 +12,7 @@ import {
 import { api } from "../api";
 import type { DomainSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function shortDate(iso: string | null): string {
   if (!iso) return "—";
@@ -29,26 +30,12 @@ function expiresHint(iso: string | null): string {
 }
 
 export default function DomainIntelPage() {
-  const [items, setItems] = useState<DomainSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<DomainSnapshot>(
+      () => api.intelDomain(),
+      (scanId) => api.intelDomain(scanId),
+    );
   const [query, setQuery] = useState("");
-
-  const load = async () => {
-    try {
-      const res = await api.intelDomain();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -67,7 +54,7 @@ export default function DomainIntelPage() {
         title="Domain Intelligence"
         subtitle="RDAP registration data per domain: registrar, key dates, statuses, nameservers and DNSSEC indicators."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <Link to="/scan/new" className="btn btn-primary">
@@ -76,6 +63,16 @@ export default function DomainIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="domain-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} domain${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading domain intelligence…" />
@@ -103,7 +100,7 @@ export default function DomainIntelPage() {
               />
             </div>
             <span className="ml-auto text-[12px] text-slate-500">
-              {filtered.length} of {items.length} domain{items.length === 1 ? "" : "s"} · latest RDAP snapshot per domain
+              {filtered.length} of {items.length} domain{items.length === 1 ? "" : "s"} · selected target scan
             </span>
           </div>
 

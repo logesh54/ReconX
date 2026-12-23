@@ -53,31 +53,53 @@ def _dns_analysis(db: Session, scan_id: int, ws) -> dict | None:
     return None
 
 
+def _domain_item(d: Domain, scan: Scan | None) -> dict:
+    return {
+        "id": d.id, "scan_id": d.scan_id, "target": scan.target_value if scan else d.name,
+        "name": d.name, "registrar": d.registrar, "registrar_iana_id": d.registrar_iana_id,
+        "registrar_url": d.registrar_url, "created_date": d.created_date,
+        "updated_date": d.updated_date, "expiration_date": d.expiration_date,
+        "statuses": d.statuses_json or [], "nameservers": d.nameservers_json or [],
+        "dnssec": d.dnssec, "redacted": bool(d.redacted), "source_url": d.rdap_source,
+        "fetched_at": iso(d.fetched_at),
+        "scan_created_at": iso(scan.created_at) if scan else None,
+    }
+
+
 @router.get("/intel/domain")
 def intel_domain(limit: int = Query(50, ge=1, le=200), target: str | None = Query(None, max_length=253),
+                 scan_id: int | None = Query(None, ge=1), request: Request = None,
                  workspace=Depends(get_workspace), db: Session = Depends(get_db)) -> dict:
-    """Latest stored RDAP snapshot per domain in the active workspace."""
+    """Latest stored RDAP snapshot per domain, or all snapshots for one scan."""
+    if scan_id is not None:
+        scan = _ws_scan(db, workspace, scan_id, request)
+        rows = db.scalars(
+            select(Domain).where(Domain.scan_id == scan_id, *_tw(Domain, workspace))
+            .order_by(Domain.fetched_at.desc(), Domain.id.desc())
+        ).all()
+        items: list[dict] = []
+        seen: set[str] = set()
+        for d in rows:
+            if d.name in seen:
+                continue
+            seen.add(d.name)
+            items.append(_domain_item(d, scan))
+            if len(items) >= limit:
+                break
+        return {"items": items, "scan_id": scan_id, "target": scan.target_value}
+
     q = select(Domain).where(*_tw(Domain, workspace)).order_by(Domain.fetched_at.desc(), Domain.id.desc())
     if target:
         q = q.where(Domain.name == target.strip().lower())
     rows = db.scalars(q.limit(limit * 4)).all()
-    items: list[dict] = []
-    seen: set[str] = set()
+    items = []
+    seen = set()
     for d in rows:
         if d.name in seen:
             continue
         seen.add(d.name)
         scan = db.get(Scan, d.scan_id)
-        items.append({
-            "id": d.id, "scan_id": d.scan_id, "target": scan.target_value if scan else d.name,
-            "name": d.name, "registrar": d.registrar, "registrar_iana_id": d.registrar_iana_id,
-            "registrar_url": d.registrar_url, "created_date": d.created_date,
-            "updated_date": d.updated_date, "expiration_date": d.expiration_date,
-            "statuses": d.statuses_json or [], "nameservers": d.nameservers_json or [],
-            "dnssec": d.dnssec, "redacted": bool(d.redacted), "source_url": d.rdap_source,
-            "fetched_at": iso(d.fetched_at),
-            "scan_created_at": iso(scan.created_at) if scan else None,
-        })
+        items.append(_domain_item(d, scan))
         if len(items) >= limit:
             break
     return {"items": items}

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, Link2, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { RelatedAssetSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -66,27 +67,13 @@ function relTone(rel: string | null): string {
 }
 
 export default function RelatedAssetsIntelPage() {
-  const [items, setItems] = useState<RelatedAssetSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<RelatedAssetSnapshot>(
+      () => api.intelRelated(),
+      (scanId) => api.intelRelated(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<typeof REL_FILTERS[number]>("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelRelated();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => {
     const distinctAssets = new Set(items.map((i) => i.asset.toLowerCase()));
@@ -135,7 +122,7 @@ export default function RelatedAssetsIntelPage() {
         title="Related Assets"
         subtitle="External nameserver/mail/CNAME domains, certificate SANs and ASNs derived passively from stored scan evidence — relationships do not imply ownership."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -150,6 +137,16 @@ export default function RelatedAssetsIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="related-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} related asset${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading related assets…" />
@@ -168,7 +165,7 @@ export default function RelatedAssetsIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Assets" value={stats.distinct} icon={Link2} hint="distinct asset values (latest per target)" />
+            <StatCard label="Assets" value={stats.distinct} icon={Link2} hint="distinct assets (selected scan)" />
             <StatCard label="Nameserver domains" value={stats.ns} icon={Link2} hint="base domains of NS hosts" />
             <StatCard label="Mail domains" value={stats.mail} icon={Link2} hint="base domains of MX exchanges" />
             <StatCard label="CNAME targets" value={stats.cname} icon={Link2} hint="CDN + subdomain CNAME targets" />

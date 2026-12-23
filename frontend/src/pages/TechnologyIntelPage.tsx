@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cpu, Download, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { TechnologySnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -39,27 +40,13 @@ function evidenceSummary(ev: Record<string, unknown>): string[] {
 }
 
 export default function TechnologyIntelPage() {
-  const [items, setItems] = useState<TechnologySnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<TechnologySnapshot>(
+      () => api.intelTechnology(),
+      (scanId) => api.intelTechnology(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "confirmed" | "probable">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelTechnology();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => ({
     total: items.length,
@@ -102,7 +89,7 @@ export default function TechnologyIntelPage() {
         title="Technology Fingerprinting"
         subtitle="Web servers, frameworks, CMS, languages and libraries from WhatWeb, httpx and built-in response rules — with evidence and confidence."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -117,6 +104,16 @@ export default function TechnologyIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="technology-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} technology result${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading technologies…" />
@@ -134,7 +131,7 @@ export default function TechnologyIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="Detections" value={stats.total} icon={Cpu} hint="latest per (URL, technology)" />
+            <StatCard label="Detections" value={stats.total} icon={Cpu} hint="detections (selected scan)" />
             <StatCard label="Confirmed" value={stats.confirmed} icon={Cpu} hint="explicit header / generator meta" />
             <StatCard label="Probable" value={stats.probable} icon={Cpu} hint="signature / body / cookie pattern" />
             <StatCard label="Unique technologies" value={stats.names} icon={Cpu} hint="distinct names" />

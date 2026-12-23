@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -14,6 +14,7 @@ import {
 import { api } from "../api";
 import type { EvidenceRow, SecurityHeaderSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 const ASSESSMENTS = ["correct", "weak", "missing", "not_assessed", "error"] as const;
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
@@ -56,9 +57,11 @@ function assessmentLabel(a: string): string {
 }
 
 export default function SecurityHeadersIntelPage() {
-  const [items, setItems] = useState<SecurityHeaderSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected: selectedScan, setSelected: setSelectedScan, loading, error, refresh } =
+    useIntelScanResults<SecurityHeaderSnapshot>(
+      () => api.intelSecurityHeaders(),
+      (scanId) => api.intelSecurityHeaders(scanId),
+    );
   const [hostQuery, setHostQuery] = useState("");
   const [query, setQuery] = useState("");
   const [assessment, setAssessment] = useState("all");
@@ -69,22 +72,6 @@ export default function SecurityHeadersIntelPage() {
   const [evidenceByScan, setEvidenceByScan] = useState<Record<number, EvidenceRow[]>>({});
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
-
-  const load = async () => {
-    try {
-      const res = await api.intelSecurityHeaders();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const headerOptions = useMemo(
     () => Array.from(new Set(items.map((i) => i.header_label))).sort(),
@@ -176,7 +163,7 @@ export default function SecurityHeadersIntelPage() {
         title="Security Headers"
         subtitle="Context-sensitive assessment of nine HTTP security headers over HTTPS and HTTP — missing, weak, correct, not assessed and error states are labelled; observations are not automatic vulnerabilities."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -191,6 +178,19 @@ export default function SecurityHeadersIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="security-headers-target"
+          options={options}
+          selected={selectedScan}
+          onChange={(scanId) => {
+            setSelectedScan(scanId);
+            setSelectedId(null);
+          }}
+          countLabel={(n) => `${n} header row${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading security headers…" />
@@ -225,7 +225,7 @@ export default function SecurityHeadersIntelPage() {
                 </span>
               ))}
               <span className="ml-auto text-[11px] text-slate-500">
-                {filtered.length} of {items.length} row{items.length === 1 ? "" : "s"} · latest assessment per host/scheme/header
+                {filtered.length} of {items.length} row{items.length === 1 ? "" : "s"} · selected target scan
               </span>
             </div>
             <div className="flex flex-wrap items-end gap-2">

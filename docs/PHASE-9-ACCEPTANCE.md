@@ -691,3 +691,33 @@ Fix in `backend/reconx/api/routes/scans.py`:
   nodes (`22`, `80`, `443`, `8443`), 6 `exposes` edges, `80/tcp http` with 2 hosts
   (`192.0.2.55`, `192.0.2.56`), `8443/tcp https-alt` with 2 hosts, and no duplicate node
   IDs or edge triples. Frontend `tsc --noEmit` + production build pass.
+
+
+## 17. Target scan selector across all intelligence pages (2026-12-23)
+
+Requested from Telegram: DNS Intelligence already had a Target dropdown to pick a
+particular scan's results; the same selector was missing on the other intelligence
+pages.
+
+- Added shared `frontend/src/components/TargetScanSelect.tsx`:
+  - `useIntelScanResults(fetchAll, fetchScan)` loads the unfiltered latest-per-target
+    rows to derive selectable `scan_id` options (target, scan #, result count, scan
+    created date), defaults to the newest scan, then fetches all rows for the selected
+    scan via the API's `scan_id` query parameter.
+  - Selector stays visible while the chosen scan reloads; Refresh reloads both options
+    and selected scan; errors preserve the selector.
+- Wired into all ten pages: Domain Intelligence, IP Intelligence, Subdomain Discovery,
+  WAF Detection, Security Headers, CDN Detection, Technology Fingerprinting, TLS/SSL
+  Analysis, Email Security, Related Assets. Stats, search/filter results, evidence
+  tables, and CSV/JSON exports now reflect the selected target scan; helper wording
+  updated from "latest snapshot/per target" to "selected scan".
+- Backend `/api/intel/domain` now accepts `scan_id` (validated via `_ws_scan`) and
+  returns that scan's RDAP snapshots plus `scan_id`/`target`; other intel endpoints
+  already supported `scan_id`.
+- `frontend/src/api.ts` intel methods accept optional `scanId`; frontend static test
+  asserts all ten pages use `TargetScanSelect` + `useIntelScanResults`.
+- Verified: `test_intel_api.py` (including new domain `scan_id` test including older
+  scan and 404), `test_intel_p6_api.py`, phase9 frontend marker test all pass; frontend
+  `tsc --noEmit` + production build pass; browser checked target selector present and
+  populated on all ten live pages, and switching targets updates rows on Domain
+  (example.com scan #18) and IP (1.1.1.1 scan #6).

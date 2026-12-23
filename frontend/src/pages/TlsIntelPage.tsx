@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Download, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { TlsSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -94,27 +95,13 @@ function validityChip(cs: CertState): { label: string; cls: string } {
 }
 
 export default function TlsIntelPage() {
-  const [items, setItems] = useState<TlsSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<TlsSnapshot>(
+      () => api.intelTls(),
+      (scanId) => api.intelTls(scanId),
+    );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "expired" | "expiring" | "mismatch" | "legacy" | "hsts_missing">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelTls();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const enriched = useMemo(() => items.map((t) => ({ t, cs: certState(t) })), [items]);
 
@@ -171,7 +158,7 @@ export default function TlsIntelPage() {
         title="TLS/SSL Analysis"
         subtitle="Certificate subject/issuer, SAN, validity, chain, protocol support, HSTS and testssl.sh observations — confirmed facts vs scanner observations are labelled."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -186,6 +173,16 @@ export default function TlsIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="tls-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} certificate${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading TLS certificates…" />
@@ -203,7 +200,7 @@ export default function TlsIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Certificates" value={stats.certs} icon={AlertTriangle} hint="latest per hostname" />
+            <StatCard label="Certificates" value={stats.certs} icon={AlertTriangle} hint="certificates (selected scan)" />
             <StatCard label="Expired" value={stats.expired} icon={AlertTriangle} hint="valid_until in the past" />
             <StatCard label="Expiring ≤30d" value={stats.expiring} icon={AlertTriangle} hint="renew soon" />
             <StatCard label="Name mismatch" value={stats.mismatch} icon={AlertTriangle} hint="host not in SAN/CN" />

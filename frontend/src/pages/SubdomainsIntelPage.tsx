@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, Network, PlusCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { SubdomainSnapshot } from "../types";
 import { EmptyState, ErrorBox, PageHeader, Spinner, StatCard, fmtTime } from "../components/ui";
+import { TargetScanSelect, useIntelScanResults } from "../components/TargetScanSelect";
 
 function csvEscape(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -29,27 +30,13 @@ const DNS_TONE: Record<string, string> = {
 };
 
 export default function SubdomainsIntelPage() {
-  const [items, setItems] = useState<SubdomainSnapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, options, selected, setSelected, loading, error, refresh } =
+    useIntelScanResults<SubdomainSnapshot>(
+      () => api.intelSubdomains(),
+      (scanId) => api.intelSubdomains(scanId),
+    );
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "resolved" | "unresolved" | "wildcard">("all");
-
-  const load = async () => {
-    try {
-      const res = await api.intelSubdomains();
-      setItems(res.items);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-  }, []);
 
   const stats = useMemo(() => {
     const resolved = items.filter((i) => i.dns_status === "resolved").length;
@@ -96,9 +83,9 @@ export default function SubdomainsIntelPage() {
     <>
       <PageHeader
         title="Subdomain Discovery"
-        subtitle="Latest snapshot per discovered hostname: passive discovery source, DNS resolution status, addresses, CNAME and wildcard flags."
+        subtitle="Discovered hostnames in the selected target scan: passive discovery source, DNS resolution status, addresses, CNAME and wildcard flags."
       >
-        <button type="button" className="btn" onClick={() => void load()}>
+        <button type="button" className="btn" onClick={refresh}>
           <RefreshCw className="h-4 w-4" /> Refresh
         </button>
         <button type="button" className="btn" onClick={exportCsv} disabled={filtered.length === 0}>
@@ -113,6 +100,16 @@ export default function SubdomainsIntelPage() {
       </PageHeader>
 
       {error && <div className="mb-4"><ErrorBox message={error} /></div>}
+
+      {options.length > 0 && (
+        <TargetScanSelect
+          id="subdomains-target"
+          options={options}
+          selected={selected}
+          onChange={setSelected}
+          countLabel={(n) => `${n} hostname${n === 1 ? "" : "s"}`}
+        />
+      )}
 
       {loading ? (
         <Spinner label="Loading subdomain intelligence…" />
@@ -130,7 +127,7 @@ export default function SubdomainsIntelPage() {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="Subdomains" value={stats.total} icon={Network} hint="unique hostnames (latest snapshot)" />
+            <StatCard label="Subdomains" value={stats.total} icon={Network} hint="unique hostnames (selected scan)" />
             <StatCard label="Resolved" value={stats.resolved} icon={Network} hint="live in DNS (A / AAAA)" />
             <StatCard label="Unresolved" value={stats.unresolved} icon={Network} hint="nxdomain / nodata / error" />
             <StatCard label="Wildcard matches" value={stats.wildcard} icon={Network} hint="resolve only to wildcard IPs" />
