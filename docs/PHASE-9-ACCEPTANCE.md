@@ -784,3 +784,18 @@ Fixes:
   orgintel360.com: HTTPS 200 with X-Content-Type-Options `nosniff` correct and
   X-Frame-Options `SAMEORIGIN` correct; HTTP timeout remains an explicit probe issue
   (unknown, not missing).
+
+
+### Security Headers detail clarification — present but misconfigured
+
+- Weak assessments are now labelled **“present, misconfigured”** in table/filter/detail
+  badges, the stats card is **“Present but misconfigured”**, and the detail panel shows
+  an explicit verdict callout:
+  - weak → **“Header is present — but misconfigured”** (sent by server, NOT missing;
+    value/directives are permissive/invalid; see explanation/remediation);
+  - correct → present and correctly configured;
+  - missing → not present on this response (hardening observation);
+  - error → presence unknown (probe failed, not missing);
+  - not assessed → context-dependent (e.g. HSTS on plain HTTP).
+- Detail meta line shows `present: yes — misconfigured` for weak rows; footer clarifies
+  weak means present-but-misconfigured. Build + source marker tests pass.

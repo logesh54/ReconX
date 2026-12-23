@@ -53,6 +53,7 @@ function severityTone(s: string): string {
 }
 
 function assessmentLabel(a: string): string {
+  if (a === "weak") return "present, misconfigured";
   return a.replace("_", " ");
 }
 
@@ -252,7 +253,7 @@ export default function SecurityHeadersIntelPage() {
             <StatCard label="Headers assessed" value={stats.assessed} icon={ShieldCheck} hint={`of ${stats.total} total rows (error rows excluded)`} />
             <StatCard label="Correctly configured" value={stats.byAssessment.correct ?? 0} icon={CheckCircle2} hint="valid or acceptable configuration" />
             <StatCard label="Missing headers" value={stats.byAssessment.missing ?? 0} icon={XCircle} hint="not present on the response" />
-            <StatCard label="Weakly configured" value={stats.byAssessment.weak ?? 0} icon={AlertTriangle} hint="present but permissive / invalid" />
+            <StatCard label="Present but misconfigured" value={stats.byAssessment.weak ?? 0} icon={AlertTriangle} hint="header is sent, but value/directives are permissive or invalid" />
             <StatCard label="Not assessed" value={stats.byAssessment.not_assessed ?? 0} icon={Search} hint="context-dependent (e.g. HSTS on HTTP)" />
             <StatCard label="Probe issues" value={probeIssues.length} icon={AlertTriangle} hint={`${errorRows.length} header row${errorRows.length === 1 ? "" : "s"} unknown — not missing`} />
           </div>
@@ -439,7 +440,55 @@ export default function SecurityHeadersIntelPage() {
                     <div className="mt-1 break-all font-mono text-[12px] text-slate-300">{selected.url}</div>
                     <div className="mt-0.5 text-[11px] text-slate-500">
                       host {selected.hostname} · {selected.scheme.toUpperCase()} · present:{" "}
-                      {selected.assessment === "error" ? "unknown (probe error)" : selected.present ? "yes" : "no"}
+                      {selected.assessment === "error"
+                        ? "unknown (probe error)"
+                        : selected.assessment === "weak"
+                          ? "yes — misconfigured"
+                          : selected.present ? "yes" : "no"}
+                    </div>
+                  </div>
+
+                  <div className={`rounded-lg border p-3 text-[12px] ${
+                    selected.assessment === "weak"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-100"
+                      : selected.assessment === "correct"
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-100"
+                        : selected.assessment === "missing"
+                          ? "border-red-500/35 bg-red-500/10 text-red-100"
+                          : selected.assessment === "error"
+                            ? "border-rose-500/35 bg-rose-500/10 text-rose-100"
+                            : "border-slate-500/35 bg-slate-500/10 text-slate-200"
+                  }`}>
+                    <div className="flex items-start gap-2">
+                      {selected.assessment === "weak" && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />}
+                      {selected.assessment === "correct" && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />}
+                      {selected.assessment === "missing" && <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />}
+                      {selected.assessment === "error" && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />}
+                      {selected.assessment === "not_assessed" && <Search className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
+                      <div className="min-w-0">
+                        <div className="font-semibold">
+                          {selected.assessment === "weak"
+                            ? "Header is present — but misconfigured"
+                            : selected.assessment === "correct"
+                              ? "Header is present and correctly configured"
+                              : selected.assessment === "missing"
+                                ? "Header is not present on this response"
+                                : selected.assessment === "error"
+                                  ? "Header presence is unknown — probe failed"
+                                  : "Header assessment is not applicable in this context"}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed opacity-85">
+                          {selected.assessment === "weak"
+                            ? `${selected.header_label} is sent by the server, so it is NOT missing. Its value or directives are misconfigured/permissive — see the technical explanation and remediation below.`
+                            : selected.assessment === "correct"
+                              ? `${selected.header_label} is sent and its value/directives passed the context-specific checks (see explanation and limitations below).`
+                              : selected.assessment === "missing"
+                                ? `${selected.header_label} was not present in this response. This is a hardening observation, not automatically a vulnerability.`
+                                : selected.assessment === "error"
+                                  ? "The response could not be evaluated, so header presence is unknown — do not treat this as missing."
+                                  : "The header is context-dependent here (for example HSTS on plain HTTP); see the technical explanation."}
+                        </p>
+                      </div>
                     </div>
                   </div>
 
@@ -543,7 +592,8 @@ export default function SecurityHeadersIntelPage() {
 
           <p className="mt-2 text-[11px] text-slate-500">
             Missing and weak headers are context-sensitive hardening observations, not automatically vulnerabilities.
-            HSTS on plain HTTP is marked not assessed. Probe failures are kept as explicit errors with presence shown as
+            A <span className="text-amber-200/90">weak</span> result means the header <span className="text-slate-300">is present but misconfigured</span> —
+            never treat it as missing. HSTS on plain HTTP is marked not assessed. Probe failures are kept as explicit errors with presence shown as
             <span className="text-slate-400"> unknown</span> (never missing) and are summarized in the Probe issues panel;
             reachable schemes such as HTTPS remain assessable. Duplicate identical proxy/CDN header lines are collapsed
             before policy evaluation. Row evidence retains only the nine assessed security header values (bounded to 500 chars).

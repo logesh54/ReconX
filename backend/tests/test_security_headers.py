@@ -896,7 +896,8 @@ def test_built_frontend_contains_security_headers_tab():
     assert "intel/security-headers" in js
     for marker in (
         "Security Headers", "Headers assessed", "Correctly configured", "Missing headers",
-        "Weakly configured", "Not assessed", "Probe issues", "Severity breakdown", "Header details",
+        "Present but misconfigured", "Header is present — but misconfigured",
+        "present, misconfigured", "Not assessed", "Probe issues", "Severity breakdown", "Header details",
         "Observed response value", "Technical explanation", "Security impact",
         "Recommended remediation", "Evidence viewer", "Scan timestamp", "Evidence loaded",
         "Filter host or URL", "Header, value, explanation", "Show error rows",
