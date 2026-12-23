@@ -942,8 +942,7 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     built = " ".join(p.read_text(errors="ignore") for p in dist.glob("*.js"))
     for marker in (
         "local-session", "X-CSRF-Token", "X-Client-Id", "X-Project-Id",
-        "reconx:unauthorized", "Administration", "Client memberships",
-        "Project memberships", "Project export", "Project import",
+        "reconx:unauthorized", "Project export", "Project import",
         "Account & Password", "workspace-client", "workspace-project",
     ):
         assert marker in built, marker
@@ -951,7 +950,10 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     assert not (src / "pages" / "LoginPage.tsx").exists()
     assert (src / "AuthContext.tsx").is_file()
     assert (src / "WorkspaceContext.tsx").is_file()
-    assert (src / "pages" / "AdminPage.tsx").is_file()
+    assert not (src / "pages" / "AdminPage.tsx").exists()
+    app_src = (src / "App.tsx").read_text()
+    assert 'path="admin"' not in app_src
+    assert "Administration" not in (src / "components" / "Layout.tsx").read_text()
     auth_src = (src / "AuthContext.tsx").read_text()
     why_src = (src / "WorkspaceContext.tsx").read_text()
     api_src = (src / "api.ts").read_text()

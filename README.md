@@ -645,4 +645,4 @@ sparse/dense `reconx status`, installer runs.
 | 6 | Authorized port/service discovery (naabu + nmap), related assets (DNS/RDAP/CDN/TLS/ASN derived), Related Assets page, evidence-only graph enrichment | ✅ done (v0.6.0) | next |
 | 7 | Report bundles (HTML/PDF/JSON/CSV/XLSX + evidence folder + manifest), scan comparison, Reports + Scan Comparison pages, final acceptance | ✅ done (v0.7.0) |
 | 8 | Security Headers assessment module (9 headers, HTTPS+HTTP, evidence/findings), Security Headers dashboard tab, reports + comparison integration, tests and acceptance | ✅ implemented (v0.8.0) |
-| 9 | Multi-client isolation, authentication, sessions/CSRF, RBAC, admin UI, client storage, scoped APIs, immutable worker context, secure export/import | ✅ implemented and live DB migrated 0002→0003 (v0.9.0, 2026-12-22) |
+| 9 | Multi-client isolation, authentication, sessions/CSRF, RBAC, scoped APIs, immutable worker context, secure export/import (browser login and Administration UI removed; local auto-session active) | ✅ implemented and live DB migrated 0002→0003 (v0.9.0, 2026-12-22) |

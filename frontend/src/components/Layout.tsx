@@ -25,7 +25,6 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
-  UserCog,
   Wrench,
   X,
 } from "lucide-react";
@@ -39,7 +38,7 @@ interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   end?: boolean;
-  requires?: "write" | "admin" | "superadmin";
+  requires?: "write" | "superadmin";
 }
 
 const NAV: { section: string; items: NavItem[] }[] = [
@@ -78,7 +77,6 @@ const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: "System",
     items: [
-      { to: "/admin", label: "Administration", icon: UserCog, requires: "admin" },
       { to: "/settings", label: "Settings", icon: Settings, requires: "superadmin" },
       { to: "/account", label: "Account & Password", icon: KeyRound },
       { to: "/about", label: "About ReconX", icon: Info },
@@ -96,7 +94,6 @@ export default function Layout() {
     workspaceKey,
     isSuperAdmin,
     canWrite,
-    canAdmin,
     selectClient,
     selectProject,
   } = useWorkspace();
@@ -129,7 +126,6 @@ export default function Layout() {
     ...group,
     items: group.items.filter((item) => {
       if (item.requires === "write") return canWrite;
-      if (item.requires === "admin") return canAdmin;
       if (item.requires === "superadmin") return isSuperAdmin;
       return true;
     }),

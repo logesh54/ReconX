@@ -12,6 +12,9 @@
   CSRF, session expiry/revocation and audit events remain enforced behind the scenes.
 - Non-loopback peers are refused `403 local_only`; `GET /api/auth/local-session` added
   to the exhaustive route inventory/tests. Frontend production bundle rebuilt.
+- Removed the **Administration** sidebar tab, `/admin` route and `AdminPage.tsx` (plus
+  built bundle reference); backend `/api/admin/*` APIs and RBAC remain enforced behind the
+  scenes for API/CLI/tests. `Reports` export/import permissions remain role-gated.
 
 ## v0.9.0 — Phase 9: Multi-Client Isolation, Authentication and RBAC (working tree, not released)
 

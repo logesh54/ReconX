@@ -591,3 +591,16 @@ authentication, CSRF, session, RBAC and multi-client APIs working behind the sce
   headless-Chromium auto-session workspace-switch check passed; CLI auto-session scan
   listing verified using an isolated temporary config dir. Changes are uncommitted at
   the time of this record; push remains blocked by missing GitHub credentials.
+
+
+## 11. Post-acceptance UI simplification: Administration tab removed (2026-12-22)
+
+The operator also asked to remove the Administration functionality tab. Removed the
+sidebar `Administration` entry, the `/admin` route and `frontend/src/pages/AdminPage.tsx`
+(and unused `RequireAdmin`/icon wiring). The backend `/api/admin/*` client/project/user/
+membership APIs and server-side RBAC remain intact behind the scenes; Reports export/import
+role gating remains. Frontend static marker test updated to assert the page/route/tab are
+absent. `tsc --noEmit` + `npm run build` passed (`index-CKNI810_.js`); live browser
+auto-session workspace-switch check passed and live index serves the new bundle with no
+`Administration` text; backend/pytest route/security checks remain unchanged.
+Live server stays `127.0.0.1:8001` (PID `3852715`), DB revision `0003`.

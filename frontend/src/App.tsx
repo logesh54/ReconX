@@ -26,7 +26,6 @@ import RelatedAssetsIntelPage from "./pages/RelatedAssetsIntelPage";
 import ComparePage from "./pages/ComparePage";
 import NotFound from "./pages/NotFound";
 import AccessDenied from "./pages/AccessDenied";
-import AdminPage from "./pages/AdminPage";
 import AccountPage from "./pages/AccountPage";
 
 function RequireWrite({ children }: { children: ReactNode }) {
@@ -49,19 +48,6 @@ function RequireSuperAdmin({ children }: { children: ReactNode }) {
       <AccessDenied
         title="Administrator access required"
         message="Global settings are restricted to Super Admin users."
-      />
-    );
-  }
-  return <>{children}</>;
-}
-
-function RequireAdmin({ children }: { children: ReactNode }) {
-  const { canAdmin } = useWorkspace();
-  if (!canAdmin) {
-    return (
-      <AccessDenied
-        title="Administrator access required"
-        message="Workspace administration is limited to Super Admins and Client Admins."
       />
     );
   }
@@ -98,14 +84,6 @@ function AuthenticatedApp() {
           <Route path="graph" element={<GraphPage />} />
           <Route path="compare" element={<ComparePage />} />
           <Route path="reports" element={<Reports />} />
-          <Route
-            path="admin"
-            element={
-              <RequireAdmin>
-                <AdminPage />
-              </RequireAdmin>
-            }
-          />
           <Route
             path="settings"
             element={
