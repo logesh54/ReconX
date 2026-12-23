@@ -18,12 +18,15 @@ recorded when the source actually supplied one.
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import logging
 import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 from ...db.models import Technology, utcnow
 from ...core import tools as tools_mod
@@ -36,7 +39,7 @@ log = logging.getLogger("reconx.modules.tech_fingerprint")
 SPEC = ModuleSpec(
     name="tech_fingerprint",
     title="Technology fingerprinting",
-    description="Web server, framework, CMS, language and library identification from WhatWeb, httpx and response evidence.",
+    description="Web server, framework, CMS, language and library identification from WhatWeb, httpx, HTML and JS/CSS asset evidence (modern SPA stack rules).",
     activity="contact",
     phase=4,
     order=60,
@@ -44,6 +47,11 @@ SPEC = ModuleSpec(
 )
 
 MAX_TOOL_URLS = 5
+MAX_ASSET_HOSTS = 5
+MAX_FETCH_ASSETS = 16
+MAX_HTML_BYTES = 600_000
+MAX_ASSET_BYTES = 1_200_000
+ASSET_FETCH_TIMEOUT_S = 5.0
 WHATWEB_TIMEOUT_S = 35.0
 HTTPX_CLI_TIMEOUT_S = 25.0
 
@@ -68,6 +76,33 @@ _ANALYTICS_TOKENS = {"google analytics", "google adsense", "matomo", "hotjar", "
 _CDN_TOKENS = {"cloudflare", "amazon cloudfront", "cloudfront", "akamai", "fastly",
                "azure front door", "sucuri", "cloud cdn", "github pages", "vercel", "netlify"}
 
+# Wappalyzer-style categories for detections added by the built-in rule engine.
+_CATEGORY_OVERRIDES = {
+    "posthog": "Analytics", "google analytics ga4": "Analytics",
+    "cloudflare browser insights": "Analytics", "hotjar": "Analytics",
+    "microsoft clarity": "Analytics", "mixpanel": "Analytics", "segment": "Analytics",
+    "plausible": "Analytics", "matomo": "Analytics", "facebook pixel": "Analytics",
+    "hubspot": "Analytics", "sentry": "Analytics", "intercom": "Analytics",
+    "tanstack query": "JavaScript library", "tanstack router": "JavaScript library",
+    "lenis": "JavaScript library", "locomotive scroll": "JavaScript library",
+    "framer motion": "JavaScript library", "gsap": "JavaScript library",
+    "three.js": "JavaScript library", "d3": "JavaScript library",
+    "chart.js": "JavaScript library", "swiper": "JavaScript library",
+    "lodash": "JavaScript library", "axios": "JavaScript library",
+    "redux": "JavaScript library", "zustand": "JavaScript library",
+    "radix ui": "UI framework", "base ui": "UI framework",
+    "material ui": "UI framework", "chakra ui": "UI framework",
+    "tailwind css": "CSS framework", "lucide": "Font script",
+    "font awesome": "Font script", "heroicons": "Font script",
+    "clerk": "Authentication", "auth0": "Authentication",
+    "supabase": "Authentication", "firebase": "Authentication",
+    "nextauth.js": "Authentication", "stripe": "Payment processor",
+    "open graph": "Miscellaneous", "twitter cards": "Miscellaneous",
+    "http/3": "Miscellaneous", "priority hints": "Performance",
+    "web app manifest": "Miscellaneous", "vite": "Build tool",
+    "webpack": "Build tool",
+}
+
 _WHATWEB_SKIP = {"title", "ip", "country", "allow", "script", "html5", "uncommonheaders",
                  "meta-refresh-redirect", "redirectlocation", "email", "cookies",
                  "open-graph-protocol", "strict-transport-security", "content-security-policy",
@@ -76,6 +111,8 @@ _WHATWEB_SKIP = {"title", "ip", "country", "allow", "script", "html5", "uncommon
 
 def categorize(name: str) -> str:
     n = (name or "").strip().lower()
+    if n in _CATEGORY_OVERRIDES:
+        return _CATEGORY_OVERRIDES[n]
     if n in _CDN_TOKENS or any(t in n for t in ("cloudflare", "cloudfront", "akamai", "fastly", "cdn",
                                                  "sucuri", "vercel", "netlify", "imperva", "keycdn")):
         return "CDN / Reverse proxy"
@@ -100,18 +137,49 @@ def _clean_server(server: str | None) -> str | None:
 
 
 # --------------------------------------------------------------------------- built-in httpx rules
+def _extract_assigned_version(text: str, marker: str) -> str | None:
+    """Extract a minified semver constant assigned to the marker variable.
+
+    Example: `window.lenisVersion=e` plus `var e=`1.3.27`` -> "1.3.27".
+    """
+    m = re.search(rf"{re.escape(marker)}\s*=\s*([A-Za-z_$][\w$]*)", text)
+    if not m:
+        return None
+    sym = re.escape(m.group(1))
+    v = re.search(rf"(?:\b(?:var|let|const)\s+)?{sym}\s*=\s*[\"'`](\d+\.\d+(?:\.\d+)?)[\"'`]", text)
+    return v.group(1) if v else None
+
+
 def fingerprint_from_http(headers: dict[str, str], body: str | None = None,
                           set_cookies: list[str] | None = None,
-                          url: str | None = None) -> list[dict[str, Any]]:
-    """Rule-based fingerprinting from response headers, cookies and HTML body."""
+                          url: str | None = None,
+                          assets: list[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
+    """Rule-based fingerprinting from response headers, cookies, HTML and assets.
+
+    `assets` is an optional list of same-origin (asset_url, text) pairs (JS/CSS)
+    fetched by the live runner.  Built-in rules cover modern SPA bundles that
+    do not expose technology names in the page HTML alone (React/Vite chunk
+    manifests, analytics SDKs, UI primitives, smooth-scroll libs, etc.).
+    """
     out: list[dict[str, Any]] = []
     h = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
-    body_l = (body or "")[:60000].lower()
+    body_raw = (body or "")[:MAX_HTML_BYTES]
+    body_l = body_raw.lower()
     cookies_raw = " ".join(set_cookies or []).lower()
+    asset_list = [(str(u), str(t)) for u, t in (assets or [])]
 
     def add(name: str, category: str, *, version: str | None = None,
             confidence: str = "probable", evidence: dict | None = None,
             source: str = "httpx") -> None:
+        key = name.lower()
+        for existing in out:
+            if existing["name"].lower() == key:
+                if version and not existing.get("version"):
+                    existing["version"] = version
+                if confidence == "confirmed" and existing.get("confidence") != "confirmed":
+                    existing["confidence"] = "confirmed"
+                    existing["category"] = category
+                return
         out.append({"name": name, "category": category, "version": version,
                     "confidence": confidence, "source": source,
                     "evidence": evidence or {}})
@@ -269,6 +337,213 @@ def fingerprint_from_http(headers: dict[str, str], body: str | None = None,
                     if vm:
                         version = vm.group(1)
                 add(name, cat, version=version, confidence="probable", evidence=ev)
+
+    # ---- extended modern-stack rules (headers, cookies, HTML, JS/CSS assets)
+    alt_svc = h.get("alt-svc", "")
+    if alt_svc and re.search(r"\bh3(?:-\d+)?\s*=", alt_svc.lower()):
+        add("HTTP/3", categorize("HTTP/3"), confidence="confirmed",
+            evidence={"header": "alt-svc", "value": alt_svc[:120]})
+    for next_hdr in ("x-nextjs-cache", "x-nextjs-prerender", "x-nextjs-stale-time"):
+        if next_hdr in h:
+            add("Next.js", categorize("Next.js"), confidence="confirmed",
+                evidence={"header": next_hdr, "value": h[next_hdr][:120]})
+            break
+
+    new_cookie_rules = (
+        ("__client_uat", "Clerk", "confirmed"),
+        ("__clerk", "Clerk", "probable"),
+        ("ph_", "PostHog", "probable"),
+        ("_ga=", "Google Analytics", "probable"),
+        ("_ga_", "Google Analytics", "probable"),
+        ("_fbp=", "Facebook Pixel", "probable"),
+        ("_hjsession", "Hotjar", "probable"),
+        ("ajs_anonymous_id", "Segment", "probable"),
+        ("_mixpanel", "Mixpanel", "probable"),
+        ("intercom-", "Intercom", "probable"),
+    )
+    for needle, name, conf in new_cookie_rules:
+        if needle in cookies_raw:
+            add(name, categorize(name), confidence=conf,
+                evidence={"cookie_pattern": needle})
+
+    if body_l:
+        if re.search(r'<meta[^>]+(?:property|name)\s*=\s*["\']og:', body_l):
+            add("Open Graph", categorize("Open Graph"), confidence="confirmed",
+                evidence={"html_pattern": "meta property og:*"})
+        if re.search(r'<meta[^>]+name\s*=\s*["\']twitter:card', body_l):
+            add("Twitter Cards", categorize("Twitter Cards"), confidence="confirmed",
+                evidence={"html_pattern": "meta name twitter:card"})
+        if re.search(r"\bfetchpriority\s*=", body_l):
+            add("Priority Hints", categorize("Priority Hints"), confidence="confirmed",
+                evidence={"html_pattern": "fetchpriority attribute"})
+        if re.search(r'<link[^>]+rel\s*=\s*["\']manifest', body_l):
+            add("Web App Manifest", categorize("Web App Manifest"), confidence="confirmed",
+                evidence={"html_pattern": "rel=manifest"})
+        if "data-base-ui-" in body_l or "useBaseUiId" in body_raw:
+            add("Base UI", categorize("Base UI"), confidence="confirmed",
+                evidence={"html_pattern": "data-base-ui-*"})
+        if "data-radix-" in body_l:
+            add("Radix UI", categorize("Radix UI"), confidence="confirmed",
+                evidence={"html_pattern": "data-radix-*"})
+        if "createLucideIcon" in body_raw or "lucide-react" in body_l:
+            add("Lucide", categorize("Lucide"), confidence="probable",
+                evidence={"html_pattern": "createLucideIcon / lucide-react"})
+        if "vite:preloaderror" in body_l or "/@vite/client" in body_l:
+            add("Vite", categorize("Vite"), confidence="probable",
+                evidence={"html_pattern": "vite:preloadError"})
+        if "posthog.init" in body_l or "us.i.posthog.com" in body_l or "posthog-js" in body_l:
+            add("PostHog", categorize("PostHog"), confidence="confirmed",
+                evidence={"html_pattern": "PostHog SDK"})
+        elif "posthog.com" in body_l:
+            add("PostHog", categorize("PostHog"), confidence="probable",
+                evidence={"html_pattern": "posthog.com script"})
+        if re.search(r"clerk\.(?:browser\.js|[a-z0-9-]+\.[a-z]{2,})", body_l) or "window.clerk" in body_l or "@clerk/" in body_l:
+            add("Clerk", categorize("Clerk"), confidence="probable",
+                evidence={"html_pattern": "clerk. host / Clerk SDK"})
+        if "cloudflareinsights.com" in body_l or "data-cf-beacon" in body_l or "/cdn-cgi/rum" in body_l:
+            add("Cloudflare Browser Insights", categorize("Cloudflare Browser Insights"),
+                confidence="confirmed", evidence={"html_pattern": "Cloudflare beacon"})
+        if "googletagmanager.com/gtm.js" in body_l or re.search(r"\bGTM-[A-Z0-9]{4,}", body_raw):
+            add("Google Tag Manager", "Analytics", confidence="confirmed",
+                evidence={"html_pattern": "gtm.js / GTM-*"})
+        ga4_id = re.search(r"\bG-[A-Z0-9]{6,16}\b", body_raw)
+        if ga4_id and ("googletagmanager.com/gtag/js" in body_l or "gtag(" in body_l):
+            add("Google Analytics GA4", "Analytics", confidence="confirmed",
+                evidence={"measurement_id": ga4_id.group(0)})
+        if "static.hotjar.com" in body_l or "hotjar.com/c/hotjar" in body_l:
+            add("Hotjar", "Analytics", confidence="confirmed", evidence={"html_pattern": "hotjar script"})
+        if "clarity.ms/tag" in body_l or "clarity.ms/s/" in body_l:
+            add("Microsoft Clarity", "Analytics", confidence="confirmed",
+                evidence={"html_pattern": "clarity.ms script"})
+        if "mixpanel.init" in body_l or "cdn.mxpnl.com" in body_l:
+            add("Mixpanel", "Analytics", confidence="confirmed", evidence={"html_pattern": "Mixpanel SDK"})
+        if "cdn.segment.com" in body_l or "segment.io/analytics" in body_l:
+            add("Segment", "Analytics", confidence="confirmed", evidence={"html_pattern": "Segment analytics"})
+        if "plausible.io/js" in body_l:
+            add("Plausible", "Analytics", confidence="confirmed", evidence={"html_pattern": "plausible.io script"})
+        if "connect.facebook.net" in body_l or "fbq(" in body_l:
+            add("Facebook Pixel", "Analytics", confidence="probable",
+                evidence={"html_pattern": "connect.facebook.net / fbq("})
+        if "js.stripe.com/v3" in body_l or "window.stripe" in body_l:
+            add("Stripe", "Payment processor", confidence="confirmed",
+                evidence={"html_pattern": "js.stripe.com/v3"})
+        if ("sentry.init" in body_l or "browser.sentry-cdn.com" in body_l
+                or "@sentry/" in body_l or "sentry.io/api" in body_l):
+            add("Sentry", "Analytics", confidence="confirmed", evidence={"html_pattern": "Sentry SDK"})
+        if "hs-scripts.com" in body_l or "js.hsforms.net" in body_l or "hbspt.forms.create" in body_l:
+            add("HubSpot", "Analytics", confidence="confirmed", evidence={"html_pattern": "HubSpot script"})
+        if "widget.intercom.io" in body_l or "intercomcdn.com" in body_l or "intercomsettings" in body_l:
+            add("Intercom", "Analytics", confidence="confirmed", evidence={"html_pattern": "Intercom widget"})
+        if "cdn.auth0.com" in body_l or "auth0-spa-js" in body_l:
+            add("Auth0", "Authentication", confidence="confirmed", evidence={"html_pattern": "Auth0 SDK"})
+        if "@supabase/" in body_l or "supabase.co" in body_l and "createclient" in body_l:
+            add("Supabase", "Authentication", confidence="probable", evidence={"html_pattern": "Supabase SDK"})
+        if "firebase-config" in body_l or "firebasejs/" in body_l or "/firebase-" in body_l:
+            add("Firebase", "Authentication", confidence="probable", evidence={"html_pattern": "Firebase chunk/script"})
+        if "next-auth" in body_l or "__nextauth" in body_l:
+            add("NextAuth.js", "Authentication", confidence="probable", evidence={"html_pattern": "next-auth"})
+        if "gsap.min.js" in body_l or "gsap.registerplugin" in body_l:
+            add("GSAP", "JavaScript library", confidence="probable", evidence={"html_pattern": "GSAP"})
+        if "three.module.js" in body_l or "three.min.js" in body_l:
+            add("Three.js", "JavaScript library", confidence="probable", evidence={"html_pattern": "Three.js"})
+        if "chart.min.js" in body_l or "new chart(" in body_l:
+            add("Chart.js", "JavaScript library", confidence="probable", evidence={"html_pattern": "Chart.js"})
+        if "swiper-bundle" in body_l or "new swiper(" in body_l:
+            add("Swiper", "JavaScript library", confidence="probable", evidence={"html_pattern": "Swiper"})
+        if "fontawesome" in body_l or "font-awesome" in body_l:
+            add("Font Awesome", "Font script", confidence="probable", evidence={"html_pattern": "Font Awesome"})
+
+    # ---- JS/CSS asset rules (modern apps keep most libraries inside bundles)
+    for asset_url, asset_text in asset_list:
+        low = asset_text[:MAX_ASSET_BYTES].lower()
+        path_l = urlparse(asset_url).path.lower()
+        ev_url = asset_url[:200]
+        if ("createLucideIcon".lower() in low or "lucide" in path_l
+                or "lucide-react" in low or "createLucideIcon" in asset_text):
+            add("Lucide", categorize("Lucide"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "lucide"})
+        if ("window.clerk" in low or "@clerk/" in low or "clerk.browser.js" in low
+                or "clerk-js" in low or "pk_live_" in low and "clerk" in low):
+            add("Clerk", categorize("Clerk"), confidence="confirmed",
+                evidence={"asset": ev_url, "marker": "Clerk SDK"})
+        if "posthog.init" in low or "us.i.posthog.com" in low or "posthog-js" in low or "_posthogchunkids" in low:
+            add("PostHog", categorize("PostHog"), confidence="confirmed",
+                evidence={"asset": ev_url, "marker": "PostHog SDK"})
+        if "googletagmanager.com/gtag/js" in low:
+            gid = re.search(r"\bG-[A-Z0-9]{6,16}\b", asset_text)
+            add("Google Analytics GA4", "Analytics", confidence="confirmed",
+                evidence=({"measurement_id": gid.group(0)} if gid else {"asset": ev_url, "marker": "gtag.js"}))
+        if "googletagmanager.com/gtm.js" in low or re.search(r"\bGTM-[A-Z0-9]{4,}", asset_text):
+            add("Google Tag Manager", "Analytics", confidence="confirmed",
+                evidence={"asset": ev_url, "marker": "gtm.js"})
+        if "static.hotjar.com" in low or "hotjar.com/c/hotjar" in low:
+            add("Hotjar", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "hotjar"})
+        if "mixpanel.init" in low or "cdn.mxpnl.com" in low:
+            add("Mixpanel", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "mixpanel.init"})
+        if "cdn.segment.com" in low or "segment.io/analytics" in low:
+            add("Segment", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "segment"})
+        if "plausible.io/js" in low:
+            add("Plausible", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "plausible"})
+        if "connect.facebook.net" in low or "fbq(" in low:
+            add("Facebook Pixel", "Analytics", confidence="probable", evidence={"asset": ev_url, "marker": "fbq"})
+        if "js.stripe.com/v3" in low or "window.stripe" in low:
+            add("Stripe", "Payment processor", confidence="confirmed", evidence={"asset": ev_url, "marker": "Stripe SDK"})
+        if ("sentry.init" in low or "browser.sentry-cdn.com" in low
+                or "@sentry/" in low or "sentry.io/api" in low):
+            add("Sentry", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "Sentry SDK"})
+        if "widget.intercom.io" in low or "intercomcdn.com" in low or "intercomsettings" in low:
+            add("Intercom", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "Intercom"})
+        if "hs-scripts.com" in low or "js.hsforms.net" in low:
+            add("HubSpot", "Analytics", confidence="confirmed", evidence={"asset": ev_url, "marker": "HubSpot"})
+        if "cdn.auth0.com" in low or "auth0-spa-js" in low:
+            add("Auth0", "Authentication", confidence="confirmed", evidence={"asset": ev_url, "marker": "Auth0"})
+        if "@supabase/" in low or ("supabase.co" in low and "createclient" in low):
+            add("Supabase", "Authentication", confidence="probable", evidence={"asset": ev_url, "marker": "Supabase"})
+        if "firebase-config" in path_l or "firebase-provider" in path_l or "firebasejs/" in low:
+            add("Firebase", "Authentication", confidence="probable", evidence={"asset": ev_url, "marker": "Firebase chunk"})
+        if "next-auth" in low or "__nextauth" in low:
+            add("NextAuth.js", "Authentication", confidence="probable", evidence={"asset": ev_url, "marker": "next-auth"})
+        if "data-base-ui-" in low or "usebaseuiid" in low or "base-ui" in path_l:
+            add("Base UI", categorize("Base UI"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "Base UI runtime"})
+        if "--radix-" in low or "data-radix-" in low or "@radix-ui" in low:
+            add("Radix UI", categorize("Radix UI"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "Radix UI styles/runtime"})
+        if "--tw-" in low or "tailwindcss" in low:
+            add("Tailwind CSS", categorize("Tailwind CSS"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "--tw-* stylesheet variables"})
+        if "vite:preloaderror" in low or "@vite/client" in low:
+            add("Vite", categorize("Vite"), confidence="probable", evidence={"asset": ev_url, "marker": "Vite runtime"})
+        if "__motion_inspect__" in low or "framer-motion" in low or "motion-dom" in low:
+            add("Framer Motion", categorize("Framer Motion"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "motion runtime"})
+        if "lenisversion" in low or "lenis-smooth" in low or "data-lenis-prevent" in low or "lenis" in path_l:
+            lv = _extract_assigned_version(asset_text, "lenisVersion")
+            add("Lenis", categorize("Lenis"), version=lv, confidence="probable",
+                evidence={"asset": ev_url, "marker": "lenis runtime"})
+        if ("locomotivescrollversion" in low or "locomotive-scroll" in low
+                or "locomotive:scroll" in low or "locomotive" in path_l):
+            lv = _extract_assigned_version(asset_text, "locomotiveScrollVersion")
+            add("Locomotive Scroll", categorize("Locomotive Scroll"), version=lv, confidence="probable",
+                evidence={"asset": ev_url, "marker": "locomotive-scroll runtime"})
+        if "tanstack_router_reload" in low or "@tanstack/react-router" in low:
+            add("TanStack Router", categorize("TanStack Router"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "tanstack_router_reload"})
+        if ("no queryclient set, use queryclientprovider" in low
+                or "@tanstack/react-query" in low or "tanstack/query" in low
+                or ("queryclient" in low and "queryclientprovider" in low)):
+            add("TanStack Query", categorize("TanStack Query"), confidence="probable",
+                evidence={"asset": ev_url, "marker": "QueryClientProvider"})
+        if "gsap.min.js" in low or "gsap.registerplugin" in low:
+            add("GSAP", "JavaScript library", confidence="probable", evidence={"asset": ev_url, "marker": "GSAP"})
+        if "three.module.js" in low or "three.min.js" in low:
+            add("Three.js", "JavaScript library", confidence="probable", evidence={"asset": ev_url, "marker": "Three.js"})
+        if "chart.min.js" in low or "new chart(" in low:
+            add("Chart.js", "JavaScript library", confidence="probable", evidence={"asset": ev_url, "marker": "Chart.js"})
+        if "swiper-bundle" in low or "new swiper(" in low:
+            add("Swiper", "JavaScript library", confidence="probable", evidence={"asset": ev_url, "marker": "Swiper"})
+        if "fontawesome" in low or "font-awesome" in low:
+            add("Font Awesome", "Font script", confidence="probable", evidence={"asset": ev_url, "marker": "Font Awesome"})
     return out
 
 
@@ -513,9 +788,200 @@ def _http_probe_map(db, scan_id: int) -> dict[str, dict[str, Any]]:
     return out
 
 
+# --------------------------------------------------------------------------- asset discovery
+_ASSET_RE = re.compile(r'(?:src|href)\s*=\s*["\']([^"\']+)["\']', re.I)
+_SCRIPT_SRC_RE = re.compile(r'<script[^>]+src\s*=\s*["\']([^"\']+)["\']', re.I)
+_STYLESHEET_RE = re.compile(
+    r'<link[^>]+href\s*=\s*["\']([^"\']+\.css(?:\?[^"\']*)?)["\']', re.I
+)
+_LINK_TAG_RE = re.compile(r'<link[^>]+href\s*=\s*["\']([^"\']+)["\']', re.I)
+
+
+def select_asset_urls(html_text: str, base_url: str, max_assets: int = MAX_FETCH_ASSETS) -> list[str]:
+    """Pick a bounded set of same-origin JS/CSS assets worth scanning.
+
+    Modern SPAs spread library code across hundreds of chunks; the entry bundle
+    and a handful of signature-bearing chunks (router/query/motion/smooth-scroll/
+    UI/auth) carry enough evidence without fetching every icon module.
+    """
+    text = html_lib.unescape(html_text or "")
+    page = urlparse(base_url)
+    page_host = (page.hostname or "").lower()
+    if not page_host:
+        return []
+
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def norm(raw: str) -> tuple[str, str] | None:
+        raw = (raw or "").strip()
+        if not raw or raw.startswith(("data:", "blob:", "#")):
+            return None
+        full = urljoin(base_url, raw)
+        p = urlparse(full)
+        path = p.path.lower()
+        if p.scheme not in ("http", "https") or (p.hostname or "").lower() != page_host:
+            return None
+        if not path.endswith((".js", ".mjs", ".cjs", ".css")):
+            return None
+        clean = full.split("#", 1)[0]
+        return clean, ("css" if path.endswith(".css") else "js")
+
+    script_urls = []
+    for raw in _SCRIPT_SRC_RE.findall(text):
+        item = norm(raw)
+        if item:
+            script_urls.append(item[0])
+    css_urls = []
+    for raw in _STYLESHEET_RE.findall(text):
+        item = norm(raw)
+        if item:
+            css_urls.append(item[0])
+    main_script = script_urls[0] if script_urls else None
+    first_css = css_urls[0] if css_urls else None
+
+    def push(url: str, kind: str) -> None:
+        if url in seen:
+            return
+        seen.add(url)
+        ordered.append({"url": url, "kind": kind, "path": urlparse(url).path.lower()})
+
+    for u in script_urls:
+        push(u, "js")
+    for u in css_urls:
+        push(u, "css")
+    for raw in _LINK_TAG_RE.findall(text):
+        item = norm(raw)
+        if item:
+            push(item[0], item[1])
+    for raw in _ASSET_RE.findall(text):
+        item = norm(raw)
+        if item:
+            push(item[0], item[1])
+
+    if len(ordered) <= max_assets:
+        return [c["url"] for c in ordered]
+
+    def score(cand: dict[str, Any]) -> int:
+        u = cand["url"]
+        path = cand["path"]
+        base = path.rsplit("/", 1)[-1]
+        if u == main_script:
+            return 1000
+        if u == first_css:
+            return 950
+        if "icon" in base or "lucide" in base:
+            return 5
+        exact = (
+            "measure-", "public-smooth-scroll-", "locomotive-scroll-",
+            "usequery-", "lazyroutecomponent-", "tooltip-", "dialog-",
+            "usebaseuiid-", "queryobserver-", "queryclient-",
+        )
+        for prefix in exact:
+            if base.startswith(prefix):
+                return 900
+        if "locomotive" in base or "smooth-scroll" in base or "lenis" in base:
+            return 860
+        if "tanstack" in base or "query" in base or "route" in base:
+            return 830
+        if "framer" in base or "motion" in base or "measure" in base or "animate" in base:
+            return 810
+        if any(k in base for k in ("tooltip", "dialog", "base-ui", "baseui", "radix", "popover", "dropdown")):
+            return 790
+        if any(k in base for k in ("clerk", "posthog", "analytics", "sentry", "auth")):
+            return 760
+        if cand["kind"] == "css":
+            return 600
+        if any(k in base for k in ("config", "provider", "store", "dist", "vendor")):
+            return 400
+        return 100
+
+    ranked = sorted(enumerate(ordered), key=lambda iv: (-score(iv[1]), iv[0]))
+    out_urls = [c["url"] for _, c in ranked[:max_assets]]
+    return out_urls
+
+
+def fetch_asset_page(url: str, target) -> dict[str, Any]:
+    """Fetch one same-origin JS/CSS asset via the pinned, scope-checked prober."""
+    return web.probe_url(
+        url, target=target, max_body_bytes=MAX_ASSET_BYTES,
+        capture_body=MAX_ASSET_BYTES, timeout=ASSET_FETCH_TIMEOUT_S,
+    )
+
+
+def collect_asset_texts(urls: list[str], target) -> list[tuple[str, str]]:
+    """Fetch selected assets concurrently (bounded) for fingerprint scanning."""
+    if not urls:
+        return []
+
+    def one(asset_url: str) -> tuple[str, str] | None:
+        try:
+            res = fetch_asset_page(asset_url, target)
+        except Exception:  # noqa: BLE001 - asset failures must not fail the scan
+            return None
+        if res.get("status") is None or res.get("error"):
+            return None
+        text = res.get("body_text") or res.get("body_snippet") or ""
+        return (asset_url, str(text)) if text else None
+
+    with ThreadPoolExecutor(max_workers=min(6, len(urls))) as pool:
+        return [item for item in pool.map(one, urls) if item]
+
+
+_JS_REF_RE = re.compile(r'["\'`]([^"\'`\s<>]*?\.js)["\'`]')
+
+
+def discover_followup_assets(
+    assets: list[tuple[str, str]], base_url: str, already: list[str], limit: int = 4,
+) -> list[str]:
+    """Find lazily imported same-origin chunks referenced inside fetched JS.
+
+    Example: `public-smooth-scroll-*.js` dynamically imports
+    `./locomotive-scroll-*.js`, which carries the actual library + version.
+    Only high-signal names are followed so large route manifests stay bounded.
+    """
+    base_host = (urlparse(base_url).hostname or "").lower()
+    seen = set(already)
+    ranked: list[tuple[int, int, str]] = []
+    priority = (
+        ("locomotive", 0), ("lenis", 0), ("framer", 0), ("motion", 0),
+        ("measure", 1), ("tanstack", 1), ("baseui", 1), ("base-ui", 1),
+        ("radix", 1), ("query", 2), ("clerk", 2), ("posthog", 2), ("auth", 3),
+    )
+    order = 0
+    for asset_url, text in assets:
+        for ref in _JS_REF_RE.findall(text or ""):
+            low = ref.lower()
+            rank = next((r for k, r in priority if k in low), None)
+            if rank is None:
+                continue
+            # Refs in a Vite/Rolldown manifest look like "assets/foo.js" and resolve
+            # from the site root; dynamic imports look like "./foo.js" and resolve
+            # relative to the importing chunk.
+            if ref.startswith("/"):
+                resolved = urljoin(base_url, ref)
+            elif ref.startswith("assets/"):
+                resolved = urljoin(base_url, "/" + ref)
+            else:
+                resolved = urljoin(asset_url, ref)
+            p = urlparse(resolved)
+            if p.scheme not in ("http", "https") or (p.hostname or "").lower() != base_host:
+                continue
+            clean = resolved.split("#", 1)[0]
+            if clean in seen or not p.path.lower().endswith((".js", ".mjs")):
+                continue
+            seen.add(clean)
+            ranked.append((rank, order, clean))
+            order += 1
+    ranked.sort()
+    return [url for _, _, url in ranked[:limit]]
+
+
 # module-level seams for tests
 def fetch_page(url: str, target) -> dict[str, Any]:
-    return web.probe_url(url, target=target)
+    return web.probe_url(
+        url, target=target, max_body_bytes=MAX_HTML_BYTES, capture_body=MAX_HTML_BYTES,
+    )
 
 
 def run(ctx: ModuleContext) -> ModuleResult:
@@ -544,9 +1010,18 @@ def run(ctx: ModuleContext) -> ModuleResult:
         fetch_error = page.get("error") if not page_ok else None
 
         if page_ok:
+            page_html = page.get("body_text") or page.get("body_snippet")
+            assets: list[tuple[str, str]] = []
+            if page.get("body_text") and idx < MAX_ASSET_HOSTS:
+                asset_base = str(page.get("final_url") or url)
+                asset_urls = select_asset_urls(page["body_text"], asset_base)
+                assets = collect_asset_texts(asset_urls, ctx.target)
+                followups = discover_followup_assets(assets, asset_base, asset_urls)
+                if followups:
+                    assets.extend(collect_asset_texts(followups, ctx.target))
             candidates.extend(fingerprint_from_http(
-                page.get("headers") or {}, page.get("body_snippet"),
-                page.get("set_cookies") or [], url,
+                page.get("headers") or {}, page_html,
+                page.get("set_cookies") or [], url, assets=assets,
             ))
 
         if idx < MAX_TOOL_URLS:

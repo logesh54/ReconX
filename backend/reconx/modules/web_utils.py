@@ -320,7 +320,8 @@ def public_get(url: str, *, headers: dict[str, str] | None = None, timeout: floa
 
 def probe_url(url: str, *, target, client: httpx.Client | None = None,
               follow: bool = True, max_redirects: int = MAX_REDIRECTS,
-              timeout: float = HTTP_TIMEOUT_S) -> dict[str, Any]:
+              timeout: float = HTTP_TIMEOUT_S, max_body_bytes: int = MAX_BODY_BYTES,
+              capture_body: int = 0) -> dict[str, Any]:
     """GET one URL, following only in-scope redirects. Never raises."""
     result: dict[str, Any] = {
         "url": url, "final_url": url, "status": None, "error": None,
@@ -392,7 +393,8 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
             if resp is None:
                 result["error"] = last_error or "no address responded"
                 break
-            body = resp.content[:MAX_BODY_BYTES] if resp.content else b""
+            body_limit = max(0, min(int(max_body_bytes), 2_000_000))
+            body = resp.content[:body_limit] if resp.content else b""
             # Preserve distinct response header values while collapsing exact
             # duplicate lines (common behind CDNs/reverse proxies).
             grouped: dict[str, list[str]] = {}
@@ -451,6 +453,8 @@ def probe_url(url: str, *, target, client: httpx.Client | None = None,
                 title=title or None,
                 final_url=current,
             )
+            if capture_body > 0:
+                result["body_text"] = text[:max(0, min(int(capture_body), 2_000_000))]
             break
     finally:
         if own:

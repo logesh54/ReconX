@@ -148,6 +148,95 @@ def test_fingerprint_meta_generator_wix_and_no_body():
     assert fp({}, "") == []
 
 
+def test_fingerprint_modern_html_and_asset_rules():
+    html = (
+        '<html><head>'
+        '<meta property="og:title" content="Demo">'
+        '<link rel="preconnect" href="https://clerk.example.com">'
+        '<link rel="modulepreload" href="/assets/createLucideIcon-abc.js">'
+        '<link rel="stylesheet" href="/assets/style-abc.css">'
+        '<script src="/assets/index-abc.js"></script>'
+        '<script>window.addEventListener("vite:preloadError", () => {});</script>'
+        '</head><body>'
+        '<div data-base-ui-tooltip-trigger></div>'
+        '<link rel="preload" href="/x.js" fetchPriority="low">'
+        '<div data-cf-beacon="{}</div>'
+        '</body></html>'
+    )
+    assets = [
+        ("https://example.com/assets/index-abc.js",
+         'posthog.init("phc_public", {api_host: "https://us.i.posthog.com"});'
+         'window.Clerk = {}; googletagmanager.com/gtag/js?id=G-ABC1234567'),
+        ("https://example.com/assets/useQuery-abc.js",
+         "No QueryClient set, use QueryClientProvider to set one"),
+        ("https://example.com/assets/lazyRouteComponent-abc.js",
+         "tanstack_router_reload"),
+        ("https://example.com/assets/measure-abc.js", "globalThis.__MOTION_INSPECT__"),
+        ("https://example.com/assets/public-smooth-scroll-abc.js",
+         'lenis-smooth; window.dispatchEvent(new CustomEvent("locomotive:scroll"))'),
+        ("https://example.com/assets/locomotive-scroll-abc.js",
+         'window.lenisVersion=e; var e=`1.3.27`; window.locomotiveScrollVersion=N; N=`5.1.2`;'),
+        ("https://example.com/assets/style-abc.css",
+         ".x{--radix-popover-height:0;--tw-ring-color:red}"),
+        ("https://example.com/assets/tooltip-abc.js", "useBaseUiId(); data-base-ui-tooltip-trigger"),
+    ]
+    res = items_by_name(REAL_TECH_FINGERPRINT_HTTP(
+        {"alt-svc": 'h3=":443"; ma=86400', "cf-ray": "abc-LAX"},
+        html, [], "https://example.com/", assets=assets,
+    ))
+    assert res["Open Graph"]["category"] == "Miscellaneous" and res["Open Graph"]["confidence"] == "confirmed"
+    assert res["Priority Hints"]["category"] == "Performance"
+    assert res["Base UI"]["category"] == "UI framework"
+    assert res["Lucide"]["category"] == "Font script"
+    assert res["Clerk"]["category"] == "Authentication" and res["Clerk"]["confidence"] == "confirmed"
+    assert res["PostHog"]["category"] == "Analytics" and res["PostHog"]["confidence"] == "confirmed"
+    assert res["Google Analytics GA4"]["category"] == "Analytics"
+    assert res["Cloudflare Browser Insights"]["category"] == "Analytics"
+    assert res["HTTP/3"]["category"] == "Miscellaneous" and res["HTTP/3"]["confidence"] == "confirmed"
+    assert res["HTTP/3"]["evidence"]["header"] == "alt-svc"
+    assert res["TanStack Query"]["category"] == "JavaScript library"
+    assert res["TanStack Router"]["category"] == "JavaScript library"
+    assert res["Framer Motion"]["category"] == "JavaScript library"
+    assert res["Lenis"]["version"] == "1.3.27"
+    assert res["Locomotive Scroll"]["version"] == "5.1.2"
+    assert res["Radix UI"]["category"] == "UI framework"
+    assert res["Tailwind CSS"]["category"] == "CSS framework"
+    assert res["Vite"]["category"] == "Build tool"
+
+
+def test_select_asset_urls_prioritizes_high_signal_chunks_and_followups():
+    links = "".join(f'<link rel="modulepreload" href="/assets/icon-{i}.js">' for i in range(30))
+    html = (
+        '<script src="/assets/index-abc.js"></script>'
+        '<link rel="stylesheet" href="/assets/app-abc.css">'
+        + links +
+        '<link rel="modulepreload" href="/assets/useQuery-abc.js">'
+        '<link rel="modulepreload" href="/assets/measure-abc.js">'
+        '<link rel="modulepreload" href="/assets/MeasureLayout-abc.js">'
+        '<link rel="modulepreload" href="/assets/public-smooth-scroll-abc.js">'
+        '<link rel="modulepreload" href="/assets/tooltip-abc.js">'
+    )
+    urls = tech.select_asset_urls(html, "https://example.com/", max_assets=7)
+    assert urls[0] == "https://example.com/assets/index-abc.js"
+    assert "https://example.com/assets/app-abc.css" in urls
+    assert "https://example.com/assets/useQuery-abc.js" in urls
+    assert "https://example.com/assets/measure-abc.js" in urls
+    assert "https://example.com/assets/public-smooth-scroll-abc.js" in urls
+    assert all("icon-" not in u for u in urls)
+
+    follow = tech.discover_followup_assets(
+        [
+            ("https://example.com/assets/public-smooth-scroll-abc.js",
+             'import("./locomotive-scroll-xyz.js"); import("assets/useQuery-xyz.js")'),
+        ],
+        "https://example.com/",
+        urls,
+    )
+    assert "https://example.com/assets/locomotive-scroll-xyz.js" in follow
+    assert "https://example.com/assets/useQuery-xyz.js" in follow
+    assert all("/assets/assets/" not in u for u in follow)
+
+
 # --------------------------------------------------------------------------- WhatWeb / httpx parsers
 WHATWEB_REAL = '''[
 {"target":"https://example.com","http_status":200,"plugins":{
@@ -349,6 +438,62 @@ def test_runner_technology_fingerprinting_pipeline(client):
     assert ex_f["evidence_id"] == summary_ev["id"]
     assert "Apache HTTP Server 2.4.58" in findings[
         "Technology versions disclosed via response headers on www.example.com"]["description"]
+
+
+def test_runner_collects_js_css_assets_for_modern_stack(client, monkeypatch):
+    html = (
+        '<html><head><meta property="og:title" content="Demo">'
+        '<link rel="stylesheet" href="/assets/app.css">'
+        '<script src="/assets/app.js"></script></head>'
+        '<body data-base-ui-tooltip-trigger=""></body></html>'
+    )
+
+    def fake_page(url: str, target=None) -> dict:
+        return {
+            "url": url, "final_url": url, "status": 200, "error": None,
+            "headers": {"server": "cloudflare", "cf-ray": "abc-LAX",
+                        "alt-svc": 'h3=":443"; ma=86400'},
+            "set_cookies": [], "body_text": html, "body_snippet": html[:4000],
+            "title": "Demo", "content_type": "text/html", "body_bytes": len(html),
+            "elapsed_ms": 12, "redirect_chain": [], "redirect_blocked": None,
+        }
+
+    def fake_asset(url: str, target=None) -> dict:
+        if url.endswith(".css"):
+            text = ".x{--tw-ring-color:red;--radix-popover-height:0}"
+        elif "locomotive" in url:
+            text = 'window.lenisVersion=e;var e=`1.3.27`;window.locomotiveScrollVersion=N;N=`5.1.2`;'
+        else:
+            text = (
+                'posthog.init("phc_x",{api_host:"https://us.i.posthog.com"});'
+                'window.Clerk={};'
+                'googletagmanager.com/gtag/js?id=G-ABC1234567;'
+                'import("./locomotive-scroll-x.js");'
+                'No QueryClient set, use QueryClientProvider;'
+                'tanstack_router_reload;globalThis.__MOTION_INSPECT__;'
+            )
+        return {"status": 200, "error": None, "body_text": text, "body_snippet": text[:4000]}
+
+    monkeypatch.setattr(tech, "fetch_page", fake_page)
+    monkeypatch.setattr(tech, "fetch_asset_page", fake_asset)
+    monkeypatch.setattr(tech, "whatweb_scan",
+                        lambda url, **kw: {"tool": "whatweb", "url": url, "ok": False,
+                                           "candidates": [], "error": "not installed", "raw": None})
+    monkeypatch.setattr(tech, "httpx_cli_scan",
+                        lambda url, **kw: {"tool": "httpx", "url": url, "ok": False,
+                                           "candidates": [], "error": "not installed", "raw": None})
+    created = post_active_scan(client, ["tech_fingerprint"])
+    scan = wait_scan(client, created["id"])
+    assert scan["status"] == "completed"
+    res = client.get(f"/api/scans/{created['id']}/results").json()
+    by = {r["name"]: r for r in res["technologies"]}
+    for name in ("PostHog", "Google Analytics GA4", "Clerk", "Base UI", "Open Graph",
+                 "HTTP/3", "TanStack Query", "TanStack Router", "Framer Motion",
+                 "Lenis", "Locomotive Scroll", "Radix UI", "Tailwind CSS"):
+        assert name in by, name
+    assert by["Lenis"]["version"] == "1.3.27"
+    assert by["Locomotive Scroll"]["version"] == "5.1.2"
+    assert any("asset" in ev for ev in by["PostHog"]["evidence"].get("evidence", []))
 
 
 def test_runner_tools_missing_uses_builtin_only(client, monkeypatch):

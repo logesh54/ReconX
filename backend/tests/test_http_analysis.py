@@ -80,6 +80,23 @@ def test_summarize_headers_bounds_values():
     assert len(out["x-big"]) == 500
 
 
+def test_probe_url_capture_body_and_custom_body_limit(monkeypatch):
+    target = validate_target("example.com")
+    monkeypatch.setattr(web, "safe_resolve_ips", lambda host, **kw: (["192.0.2.10"], None))
+    body = b"<html><head><title>Big</title></head><body>" + b"a" * 120000 + b"</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=body)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        side = web.probe_url("https://example.com/", target=target, client=client,
+                             max_body_bytes=100000, capture_body=90000)
+    assert side["status"] == 200 and side["error"] is None
+    assert len(side["body_snippet"]) == 4000
+    assert len(side["body_text"]) == 90000
+    assert side["body_bytes"] == 100000
+
+
 def test_host_in_scope():
     dom = validate_target("example.com")
     ip = validate_target("192.0.2.10")

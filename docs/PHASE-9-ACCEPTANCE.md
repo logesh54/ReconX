@@ -799,3 +799,47 @@ Fixes:
   - not assessed → context-dependent (e.g. HSTS on plain HTTP).
 - Detail meta line shows `present: yes — misconfigured` for weak rows; footer clarifies
   weak means present-but-misconfigured. Build + source marker tests pass.
+
+
+## 20. Technology fingerprinting upgraded to modern SPA stack level (2026-12-23)
+
+Reported from Telegram: Wappalyzer on `orgintel360.com` showed ~17 technologies while
+ReconX showed 8. Root cause: built-in rules only inspected response headers/cookies and
+the first 4 KB HTML snippet; no JS/CSS asset inspection, no modern SPA signatures, and
+WhatWeb/httpx-cli alone miss lazy-loaded library chunks.
+
+Implementation in `backend/reconx/modules/builtin/tech_fingerprint.py`:
+- `web_utils.probe_url` gained bounded `max_body_bytes` / `capture_body` options (default
+  64 KB unchanged; tech uses 600 KB HTML, 1.2 MB assets, capped at 2 MB). Pinned-IP,
+  scope, redirect and timeout protections still apply.
+- `select_asset_urls` parses the full HTML for same-origin JS/CSS references and picks
+  up to 16 high-signal assets (entry script + main CSS + lazy-route/TanStack/query/
+  smooth-scroll/motion/measure/UI/auth chunks, excluding icon modules); scoring prioritises
+  exact `measure-`, `useQuery-`, `lazyRouteComponent-`, `tooltip-`, `public-smooth-scroll-`
+  etc. `discover_followup_assets` follows up to 4 high-signal lazy imports discovered in
+  fetched JS (e.g. `public-smooth-scroll` → `locomotive-scroll` for versions), resolving
+  Vite manifest `assets/...` refs from site root and `./...` relative to the chunk.
+- `collect_asset_texts` fetches selected assets concurrently (max 6 workers, 5 s each,
+  failures ignored), only for the first 5 hosts, only when full `body_text` exists
+  (unit-test fakes stay offline).
+- Extended built-in rules across headers (alt-svc h3 → HTTP/3, x-nextjs-*), cookies
+  (`__client_uat`, PostHog, GA, Facebook, Hotjar, Segment, Mixpanel, Intercom), HTML
+  (Open Graph, Twitter Cards, Priority Hints, manifest, Base UI data attrs, Radix,
+  Lucide, Vite, Clerk preconnect, Cloudflare Browser Insights, GA4 measurement ID,
+  Hotjar, Clarity, Mixpanel, Segment, Plausible, Facebook Pixel, Stripe, Sentry, HubSpot,
+  Intercom, Auth0, Supabase, Firebase, NextAuth, GSAP, Three.js, Chart.js, Swiper,
+  Font Awesome) and JS/CSS assets (PostHog SDK, Clerk SDK, GA4 gtag + G-* ID, GTM,
+  Tailwind `--tw-`, Radix `--radix-`, Base UI runtime, Lucide, TanStack Query/Router,
+  Framer Motion `__MOTION_INSPECT__`, Lenis and Locomotive Scroll with minified version
+  variable extraction → 1.3.27 / 5.1.2, Vite, etc.).
+- Existing merged per-URL dedupe/evidence and exact fixture runner counts remain
+  unchanged.
+
+Verification on real `orgintel360.com` (live fetch_page + selected assets + rules):
+20 technologies detected in ~1.2 s including **PostHog, Google Analytics GA4, Cloudflare
+Browser Insights, Clerk, Cloudflare, React, Tailwind CSS, Vite, Base UI, Radix UI, Lucide,
+TanStack Query, TanStack Router, Framer Motion, Lenis 1.3.27, Locomotive Scroll 5.1.2,
+Open Graph, Priority Hints, HTTP/3** — covering the full Wappalyzer screenshot list
+(plus Tailwind/Vite/Twitter Cards). Tests: `test_tech_fingerprint.py` +
+`test_http_analysis.py` 61 passed (incl. new asset pipeline, followup resolution, body
+capture tests). Existing scan rows are historical; rerun the scan to apply the new engine.
