@@ -18,6 +18,10 @@
 - Removed the **Account & Password** sidebar tab, `/account` route and `AccountPage.tsx`;
   backend password/auth APIs remain behind the scenes. System nav now shows Settings and
   About ReconX.
+- Documented/enforced per-installation privacy contract: no central server or shared
+  GitHub data; each OS user/install has its own `~/.local/share/reconx/` database and
+  client files (700/600), fresh installs start empty, and one installer's scans are never
+  visible in another installation's dashboard.
 
 ## v0.9.0 — Phase 9: Multi-Client Isolation, Authentication and RBAC (working tree, not released)
 

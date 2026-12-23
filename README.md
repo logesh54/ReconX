@@ -59,6 +59,17 @@ behind the scenes; accounts are still created by administrators (or optionally
 registration. Client/project workspaces are selected per session and every permission
 is re-checked server-side.
 
+**Private per-installation data:** ReconX is local-first with **no central server or shared
+cloud database**. Each install writes scans, evidence, findings, reports and client files
+only to that OS user's local data directory (`~/.local/share/reconx/reconx.db` and
+`clients/`; mode 700 dirs / 600 files). Cloning the GitHub repo contains source code only
+— no scan database, no reports, no credentials and no other user's searches. A fresh
+install starts with an empty workspace; each domain/IP search and its results are visible
+only in that installation. Separate machines or separate Linux user accounts are isolated
+by OS home-directory permissions. If two people deliberately share one OS account/data
+directory, they share that one local database; for separate people use separate OS users
+(or separate `RECONX_DATA_DIR` paths).
+
 **No Node.js/npm is needed for a normal install:** the repository ships a prebuilt
 `frontend/dist`. Use `./install.sh --build-frontend` (or `--user --build-frontend`) only when
 you want to rebuild the React UI from source; that requires Node.js ≥ 20 and npm. Installation

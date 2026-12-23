@@ -615,3 +615,16 @@ and **About ReconX**. Backend `/api/auth/password` and account/session APIs rema
 enforced behind the scenes; backend tests unchanged. Frontend static marker tests updated
 to assert page/route/tab absent; production build and live browser auto-session workspace
 check run after rebuild.
+
+
+## 13. Per-installation privacy model (2026-12-22)
+
+Each person installing ReconX from GitHub runs a private local instance: data lives only
+in that OS user's data directory (`~/.local/share/reconx/reconx.db`, reports and
+`clients/` files; 700/600 permissions), while the Git repository carries source only
+(`.gitignore` excludes `*.db`, `*.db-wal`, `*.db-shm`, `*.sqlite3`, `logs/`, `reports/`,
+`backups/`). Fresh installs start with an empty database/workspace; local auto-session
+creates `local-admin` if needed and dashboard queries filter by workspace ownership, so
+a user on a separate machine/OS account never sees another person's searches. Sharing
+one OS account/data directory shares that local DB by design; use separate OS accounts or
+`RECONX_DATA_DIR` for separate people on one host.
