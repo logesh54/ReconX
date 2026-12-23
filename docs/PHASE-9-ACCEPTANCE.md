@@ -628,3 +628,14 @@ creates `local-admin` if needed and dashboard queries filter by workspace owners
 a user on a separate machine/OS account never sees another person's searches. Sharing
 one OS account/data directory shares that local DB by design; use separate OS accounts or
 `RECONX_DATA_DIR` for separate people on one host.
+
+
+## 14. Default dashboard port changed to 7070 (2026-12-22)
+
+Repository default port is now **7070** (`backend/reconx/config.py` `AppConfig.port` and
+`DEFAULT_CONFIG_TOML`, `config/config.example.toml`, server CLI help, README). Busy-port
+fallback is `7071–7080`. Fresh installs write `port = 7070` into
+`~/.config/reconx/config.toml`; existing installs keep their existing config until
+changed (`port = 7070`), preserving custom port choices. Test
+`test_default_port_is_7070` added. Live test machine was not moved automatically; local
+update command updates config and restarts on 7070.

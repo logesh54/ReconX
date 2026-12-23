@@ -14,7 +14,7 @@ from .logging_setup import setup_logging
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="reconx-server", description="ReconX backend server")
     parser.add_argument("--host", default=None, help="bind host (default: config, 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=None, help="bind port (default: config, 8000)")
+    parser.add_argument("--port", type=int, default=None, help="bind port (default: config, 7070)")
     parser.add_argument("--log-level", default=None, help="DEBUG|INFO|WARNING|ERROR")
     args = parser.parse_args(argv)
 

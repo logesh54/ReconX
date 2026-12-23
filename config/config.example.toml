@@ -4,8 +4,8 @@
 # never be exposed to untrusted networks.
 host = "127.0.0.1"
 # Preferred port. If it is busy, `reconx start` falls back to the next free port
-# in 8001..8010 (use `reconx start --port N` for a strict port requirement).
-port = 8000
+# in 7071..7080 (use `reconx start --port N` for a strict port requirement).
+port = 7070
 
 [ui]
 # Open the dashboard in the default browser only after /api/health succeeds.

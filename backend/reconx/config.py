@@ -15,7 +15,7 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 @dataclass
 class AppConfig:
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 7070
     open_browser: bool = True
     log_level: str = "INFO"
     extra: dict = field(default_factory=dict)
@@ -78,9 +78,9 @@ DEFAULT_CONFIG_TOML = """\
 # ReconX configuration
 [server]
 # Bind address. Keep 127.0.0.1 unless you really know what you are doing:
-# the dashboard has no authentication and must never be exposed publicly.
+# the dashboard must never be exposed publicly.
 host = "127.0.0.1"
-port = 8000
+port = 7070
 
 [ui]
 # Open the dashboard in the default browser after a successful health check.

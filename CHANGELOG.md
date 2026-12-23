@@ -1,5 +1,12 @@
 # Changelog
 
+## Default port change — 2026-12-22
+
+- Default local dashboard port changed from `8000` to **`7070`** in application config,
+  default config template, server help/docs, and installer example config. If 7070 is
+  busy, launcher fallback is `7071–7080`. Existing installations keep their current
+  `~/.config/reconx/config.toml` until updated (set `port = 7070`).
+
 ## Local auto-session update — 2026-12-22
 
 - Removed the browser login page/form and sign-out UI. The dashboard now automatically

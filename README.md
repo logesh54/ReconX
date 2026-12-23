@@ -131,7 +131,7 @@ Scan profiles: `quick_recon` (default), `full_passive`, `domain_intelligence`,
 * **Browser only after health.** `xdg-open` (or `$RECONX_BROWSER`, used by tests) runs
   only after `GET /api/health` returns `status: "ok"` **and** the reported `instance_id`
   matches the process that was just started.
-* **Port handling.** Default `8000`; if busy, the next free port in `8001–8010` is used
+* **Port handling.** Default `7070`; if busy, the next free port in `7071–7080` is used
   (announced on stdout). `--port N` is strict: busy port → error, nothing started.
 * **Stale PID files** (dead PID, corrupt JSON, foreign PID) are cleaned up safely.
 * Server runs as a detached session leader (`start_new_session`); `stop` sends SIGTERM to
@@ -175,7 +175,7 @@ sudo ./uninstall.sh            # removes /opt/reconx + launcher, keeps data
 
 ## Dashboard
 
-`http://127.0.0.1:8000` (or the fallback port). Dark navy/blue professional UI with the
+`http://127.0.0.1:7070` (or the fallback port). Dark navy/blue professional UI with the
 full sidebar structure from the specification:
 
 Dashboard · New Reconnaissance · Scan History · Domain Intelligence · IP Intelligence ·
@@ -485,7 +485,7 @@ fatal**.
 ```toml
 [server]
 host = "127.0.0.1"   # keep loopback
-port = 8000          # preferred; fallback 8001..8010 if busy
+port = 7070          # preferred; fallback 7071..7080 if busy
 
 [ui]
 open_browser = true

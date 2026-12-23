@@ -327,7 +327,15 @@ def test_host_header_dns_rebinding_protection(client):
     r = client.get("/api/health", headers={"host": "evil.example"})
     assert r.status_code == 421
     assert r.json()["detail"]["code"] == "invalid_host"
-    assert client.get("/api/health", headers={"host": "localhost:8000"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "localhost:7070"}).status_code == 200
+
+
+def test_default_port_is_7070(app_env):
+    from reconx.config import AppConfig, DEFAULT_CONFIG_TOML, load_config
+
+    assert AppConfig().port == 7070
+    assert load_config().port == 7070
+    assert 'port = 7070' in DEFAULT_CONFIG_TOML
 
 
 def test_cross_origin_writes_blocked(client):
