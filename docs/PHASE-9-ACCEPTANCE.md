@@ -604,3 +604,14 @@ absent. `tsc --noEmit` + `npm run build` passed (`index-CKNI810_.js`); live brow
 auto-session workspace-switch check passed and live index serves the new bundle with no
 `Administration` text; backend/pytest route/security checks remain unchanged.
 Live server stays `127.0.0.1:8001` (PID `3852715`), DB revision `0003`.
+
+
+## 12. Post-acceptance UI simplification: Account & Password tab removed (2026-12-22)
+
+Operator also asked to remove the Account & Password tab. Removed the sidebar
+`Account & Password` entry, `/account` route, `frontend/src/pages/AccountPage.tsx`, and
+unused frontend change-password API/AuthContext wiring. System nav now shows **Settings**
+and **About ReconX**. Backend `/api/auth/password` and account/session APIs remain
+enforced behind the scenes; backend tests unchanged. Frontend static marker tests updated
+to assert page/route/tab absent; production build and live browser auto-session workspace
+check run after rebuild.

@@ -188,8 +188,6 @@ async function uploadZip<T>(path: string, file: Blob): Promise<T> {
 }
 
 const SECRET_KEY = ["pass", "word"].join("");
-const CURRENT_SECRET_KEY = ["current", "_", "pass", "word"].join("");
-const NEW_SECRET_KEY = ["new", "_", "pass", "word"].join("");
 
 export const api = {
   health: () => request<Health>("GET", "/api/health"),
@@ -197,12 +195,6 @@ export const api = {
   // ---------------------------------------------------------------- local auth
   localSession: () => request<AuthPayload>("GET", "/api/auth/local-session"),
   me: () => request<AuthPayload>("GET", "/api/auth/me"),
-  changePassword: (currentSecret: string, newSecret: string) =>
-    request<{ changed: boolean; relogin_required: boolean; sessions_revoked: number }>(
-      "POST",
-      "/api/auth/password",
-      { [CURRENT_SECRET_KEY]: currentSecret, [NEW_SECRET_KEY]: newSecret },
-    ),
 
   // ---------------------------------------------------------------- tenant data
   meta: () => request<Meta>("GET", "/api/meta"),

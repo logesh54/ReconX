@@ -10,7 +10,6 @@ import {
   Globe,
   History,
   Info,
-  KeyRound,
   LayoutDashboard,
   Link2,
   Lock,
@@ -78,7 +77,6 @@ const NAV: { section: string; items: NavItem[] }[] = [
     section: "System",
     items: [
       { to: "/settings", label: "Settings", icon: Settings, requires: "superadmin" },
-      { to: "/account", label: "Account & Password", icon: KeyRound },
       { to: "/about", label: "About ReconX", icon: Info },
     ],
   },

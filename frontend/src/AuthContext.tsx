@@ -18,7 +18,6 @@ interface AuthContextValue {
   user: AuthUser | null;
   workspaces: WorkspaceClient[];
   sessionMessage: string | null;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -97,18 +96,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [applyPayload, autoEnter, clearState]);
 
-  const changePassword = useCallback(
-    async (currentPassword: string, newPassword: string) => {
-      await api.changePassword(currentPassword, newPassword);
-      clearState("Password changed. Reopening local session…");
-      await autoEnter();
-    },
-    [clearState, autoEnter],
-  );
-
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, workspaces, sessionMessage, changePassword, refresh }),
-    [status, user, workspaces, sessionMessage, changePassword, refresh],
+    () => ({ status, user, workspaces, sessionMessage, refresh }),
+    [status, user, workspaces, sessionMessage, refresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

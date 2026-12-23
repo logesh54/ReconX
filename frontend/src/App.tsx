@@ -26,7 +26,6 @@ import RelatedAssetsIntelPage from "./pages/RelatedAssetsIntelPage";
 import ComparePage from "./pages/ComparePage";
 import NotFound from "./pages/NotFound";
 import AccessDenied from "./pages/AccessDenied";
-import AccountPage from "./pages/AccountPage";
 
 function RequireWrite({ children }: { children: ReactNode }) {
   const { canWrite } = useWorkspace();
@@ -92,7 +91,6 @@ function AuthenticatedApp() {
               </RequireSuperAdmin>
             }
           />
-          <Route path="account" element={<AccountPage />} />
           <Route path="about" element={<About />} />
           <Route path="access-denied" element={<AccessDenied />} />
           <Route path="*" element={<NotFound />} />

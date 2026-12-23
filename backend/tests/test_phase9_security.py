@@ -943,7 +943,7 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     for marker in (
         "local-session", "X-CSRF-Token", "X-Client-Id", "X-Project-Id",
         "reconx:unauthorized", "Project export", "Project import",
-        "Account & Password", "workspace-client", "workspace-project",
+        "workspace-client", "workspace-project",
     ):
         assert marker in built, marker
     src = root / "frontend" / "src"
@@ -951,15 +951,18 @@ def test_frontend_assets_and_source_cover_phase9_controls():
     assert (src / "AuthContext.tsx").is_file()
     assert (src / "WorkspaceContext.tsx").is_file()
     assert not (src / "pages" / "AdminPage.tsx").exists()
+    assert not (src / "pages" / "AccountPage.tsx").exists()
     app_src = (src / "App.tsx").read_text()
-    assert 'path="admin"' not in app_src
-    assert "Administration" not in (src / "components" / "Layout.tsx").read_text()
+    assert 'path="admin"' not in app_src and 'path="account"' not in app_src
+    layout_src = (src / "components" / "Layout.tsx").read_text()
+    assert "Administration" not in layout_src and "Account & Password" not in layout_src
     auth_src = (src / "AuthContext.tsx").read_text()
     why_src = (src / "WorkspaceContext.tsx").read_text()
     api_src = (src / "api.ts").read_text()
     assert "localStorage.setItem" not in auth_src and "sessionStorage.setItem" not in auth_src
     assert "localSession" in auth_src and "local-session" in api_src
     assert "api.login" not in api_src and "api.authStatus" not in api_src
+    assert "api.changePassword" not in api_src
     assert "switchApiWorkspace" in why_src and "workspaceKey" in why_src
     assert "controller.abort()" in api_src and "generation" in api_src
     reports_src = (src / "pages" / "Reports.tsx").read_text()

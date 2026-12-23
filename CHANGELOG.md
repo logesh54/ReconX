@@ -15,6 +15,9 @@
 - Removed the **Administration** sidebar tab, `/admin` route and `AdminPage.tsx` (plus
   built bundle reference); backend `/api/admin/*` APIs and RBAC remain enforced behind the
   scenes for API/CLI/tests. `Reports` export/import permissions remain role-gated.
+- Removed the **Account & Password** sidebar tab, `/account` route and `AccountPage.tsx`;
+  backend password/auth APIs remain behind the scenes. System nav now shows Settings and
+  About ReconX.
 
 ## v0.9.0 — Phase 9: Multi-Client Isolation, Authentication and RBAC (working tree, not released)
 
