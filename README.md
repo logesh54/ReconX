@@ -1,95 +1,124 @@
 # ReconX — Domain & IP Intelligence Platform
 
-Local-first cybersecurity reconnaissance platform for **authorized** domain and IP
-intelligence work. FastAPI backend, React dashboard, a single `reconx` CLI launcher,
-SQLite storage with versioned migrations and backups — bound to `127.0.0.1` only.
+ReconX is a **local-first security reconnaissance platform** for authorized domain and IP intelligence work. Enter a domain or IP address, run a scan, and review the results in a local web dashboard covering DNS, subdomains, IP/ASN data, HTTP responses, security headers, WAF/CDN detection, technology fingerprints, TLS certificates, email security, open ports, related assets and an evidence-based infrastructure graph.
 
-> **Build status: Phase 9 implementation present (v0.9.0) — final read-only acceptance audit verdict: READY FOR LIVE MIGRATION APPROVAL (see `docs/PHASE-9-ACCEPTANCE.md` §8); controlled live migration `0002` → `0003` completed 2026-12-22 under explicit approval (see §9). Live server running loopback-only at `http://127.0.0.1:8001`.**
-> ReconX is a local-first Domain & IP Intelligence platform with **per-client/per-project
-> isolation, scrypt authentication, server-side sessions, CSRF protection and four roles**
-> layered over the existing 14 reconnaissance modules, security headers, evidence-driven
-> reports (HTML/PDF/JSON/CSV/XLSX + manifest) and scan comparison. Every tenant API route is
-> workspace-scoped from the authenticated user's membership and database ownership; the
-> background worker carries immutable client/project/user context; files live under
-> `~/.local/share/reconx/clients/<client_id>/` with 700/600 permissions and canonical-path
-> containment; project export/import uses verified SHA-256 ZIP bundles. Still loopback-only
-> by default; active scans require explicit authorization; no live database migration is
-> performed without separate approval. Phase 9 docs: `docs/PHASE-9-ACCEPTANCE.md`.
-> All phase acceptance files live in `docs/`.
+![ReconX dashboard](docs/screenshots/dashboard.png)
 
----
+*ReconX v0.9.0 dashboard — the local web interface at `http://127.0.0.1:7070`*
 
-## Quick start
+## Start the web interface
 
 ```bash
+# First time only: install ReconX
 git clone https://github.com/logesh54/ReconX.git
 cd ReconX
-./install.sh          # non-root: automatic per-user install; root/sudo: system install
-reconx                # start backend + open dashboard (auto-enters local Super Admin)
+./install.sh
+
+# Start the backend and open the dashboard
+reconx
 ```
 
-If the installer reports that `~/.local/bin` is not in your `PATH`:
+Then open **[http://127.0.0.1:7070](http://127.0.0.1:7070)** in your browser — `reconx` normally opens it for you.
 
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
+| I want to… | Command |
+|---|---|
+| Start the dashboard and open the browser | `reconx` |
+| Start without opening a browser | `reconx start --no-browser` |
+| Check that it is running | `reconx status` |
+| Stop it | `reconx stop` |
+| Start on a specific port (strict) | `reconx start --port 7070 --no-browser` |
 
-Then use it:
-
-```bash
-reconx status
-reconx scan example.com --wait                 # CLI auto-opens a local session; no login prompt
-reconx scan example.com -p domain_intelligence --wait
-reconx scan 1.1.1.1 -p ip_intelligence --wait
-reconx scan example.com -p full_passive --wait     # + subdomains + IP intel + CDN + email security (live network)
-reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait  # + HTTP/TLS/WAF + top-100 port scan
-reconx reports                                       # list generated report bundles (generate via Reports page or POST /api/scans/<id>/reports)
-reconx stop
-```
-
-**Localhost auto-session (no login page):** the dashboard automatically enters as the
-local Super Admin for direct loopback requests; the login page/form has been removed.
-On a fresh install the first browser/API local session creates the reserved
-`local-admin` Super Admin if no active Super Admin exists; existing installs auto-enter
-as their first active Super Admin. CLI commands also auto-obtain a local session and
-store only the cookie + CSRF token in `~/.config/reconx/cli-session.json` (mode 600).
-All API authentication, CSRF, sessions, multi-client RBAC and admin APIs remain enforced
-behind the scenes; accounts are still created by administrators (or optionally
-`reconx auth init --username <name>`, `reconx auth login`) and there is no public
-registration. Client/project workspaces are selected per session and every permission
-is re-checked server-side.
-
-**Private per-installation data:** ReconX is local-first with **no central server or shared
-cloud database**. Each install writes scans, evidence, findings, reports and client files
-only to that OS user's local data directory (`~/.local/share/reconx/reconx.db` and
-`clients/`; mode 700 dirs / 600 files). Cloning the GitHub repo contains source code only
-— no scan database, no reports, no credentials and no other user's searches. A fresh
-install starts with an empty workspace; each domain/IP search and its results are visible
-only in that installation. Separate machines or separate Linux user accounts are isolated
-by OS home-directory permissions. If two people deliberately share one OS account/data
-directory, they share that one local database; for separate people use separate OS users
-(or separate `RECONX_DATA_DIR` paths).
-
-**No Node.js/npm is needed for a normal install:** the repository ships a prebuilt
-`frontend/dist`. Use `./install.sh --build-frontend` (or `--user --build-frontend`) only when
-you want to rebuild the React UI from source; that requires Node.js ≥ 20 and npm. Installation
-is idempotent. The installer verifies the OS, Python (3.12–3.14 with an automatic fallback
-interpreter search), creates the venv, installs `testssl.sh` with a **pinned SHA-256** check,
-creates private data/config directories, runs database migrations and self-verifies the
-launcher.
+- **Default URL:** `http://127.0.0.1:7070` (loopback only — not reachable from other machines).
+- If port `7070` is busy, ReconX automatically uses the next free port in `7071–7080` and prints the URL it chose.
+- The first browser session on a fresh install automatically becomes the local **Super Admin** (no login page).
+- If `~/.local/bin` is not in your `PATH`: `export PATH="$HOME/.local/bin:$PATH"`.
 
 ### Requirements
 
 | Component | Requirement | Notes |
 |---|---|---|
 | OS | Linux (Kali Rolling tested) | |
-| Python | 3.12 – 3.14 | **3.14.10 verified** with all pinned dependencies |
-| Node.js / npm | ≥ 20 (Node 24 tested) | **optional** — only needed for `--build-frontend`; normal installs use the bundled `frontend/dist` |
-| Optional recon tools | subfinder, amass, assetfinder, dnsx, httpx (ProjectDiscovery), naabu, nmap, wafw00f, whatweb, testssl.sh, openssl, whois | discovered at runtime; missing tools never crash the app (`reconx tools`) |
+| Python | 3.12 – 3.14 | installer creates a private virtual environment automatically |
+| Node.js / npm | ≥ 20 | **optional** — only needed to rebuild frontend source (`./install.sh --build-frontend`); normal installs use the bundled `frontend/dist` |
+| Optional recon tools | subfinder, amass, assetfinder, dnsx, httpx, naabu, nmap, wafw00f, whatweb, testssl.sh, openssl, whois | detected automatically at runtime; missing tools never crash ReconX (`reconx tools`) |
 
-Python fallback: if the default `python3` fails to install/import the dependency set, the
-installer tries `python3.13`, `python3.12`, `python3.14`, `python3`, and finally a
-uv-managed CPython 3.12. The resolved interpreter is printed and used for the venv.
+`./install.sh` performs a per-user install (use `sudo ./install.sh` for a system-wide `/opt/reconx` install). It creates the environment, runs database migrations and verifies the launcher and bundled dashboard.
+
+## Run your first scan
+
+Use **New Reconnaissance** in the dashboard, or run a scan from the terminal:
+
+```bash
+reconx scan example.com --wait                 # default: passive reconnaissance, no packets to target
+reconx scan example.com -p full_passive --wait # passive full profile: DNS, subdomains, IP, CDN, email, related assets
+
+# Active checks contact the target and require explicit authorization:
+reconx scan example.com -p infrastructure_discovery --active --authorize --note "authorized scope" --wait
+```
+
+Passive is the default. Active scans reject the request unless `--active --authorize` is supplied and you are authorized to test the target. Core profiles: `quick_recon`, `full_passive`, `domain_intelligence`, `ip_intelligence`, `infrastructure_discovery`, `custom`.
+
+## Dashboard guide
+
+| Tab | What it is for |
+|---|---|
+| **Dashboard** | Live totals from stored scans: scans, domains, DNS records, IPs, subdomains, live hosts, technologies, TLS, email, open ports, related assets and findings |
+| **New Reconnaissance** | Pick a domain/IP, choose a profile and passive/active mode, and start a scan |
+| **Scan History / Scan Detail** | Browse scans, watch live module progress and inspect per-module counts, evidence and logs |
+| **Domain & DNS Intelligence** | Registration/RDAP facts plus A/AAAA/MX/NS/TXT/CAA/DMARC/DNSSEC records |
+| **Subdomain Discovery** | In-scope hostnames with discovery sources, resolution and wildcard checks |
+| **IP Intelligence** | IP ownership, ASN, BGP prefix, PTR and hosting/cloud indicators |
+| **HTTP / Security Headers** | HTTP responses and a context-aware review of nine security headers: correct, weak (**present but misconfigured**), missing, not assessed, or unknown (probe error) |
+| **WAF / CDN Detection** | Provider fingerprints with confidence and evidence |
+| **Technology Fingerprinting** | Web servers, frameworks, CMSs, libraries and modern JS/CSS stack markers — grouped once per technology across hosts, with version and evidence |
+| **TLS/SSL Analysis** | Certificate subject/issuer/SAN, validity, protocols, HSTS and testssl.sh observations |
+| **Email Security** | SPF, DMARC, DKIM selector checks, MX and DNSSEC signals |
+| **Related Assets** | External nameservers, mail domains, CNAME targets, certificate names and ASNs derived from stored evidence |
+| **Infrastructure Graph** | Clickable evidence-based graph of target → subdomains/IPs/ports/CDN/WAF/technologies/certificates/related assets |
+| **Scan Comparison** | Compare two completed scans of the same target: added, removed and changed assets |
+| **Reports** | Generate and download per-scan bundles (HTML, PDF, JSON, CSV, XLSX, manifest) and project export/import bundles |
+| **Settings / About** | Scope allowlist, scan limits and write-only secrets; version, database revision and external tool status |
+
+Every Intelligence page has a **Target scan selector** at the top so you can switch between scans of the same target. Each page also supports search/filters and CSV/JSON export.
+
+## How results stay trustworthy
+
+- **Evidence first:** rows keep their source and evidence (headers, DNS answers, certificate fields, asset/script markers, or raw tool output). Missing data is never treated as confirmed absence.
+- **Confidence labels:** `confirmed` means an explicit marker (for example a header, generator tag or SDK); `probable` means a signature or heuristic match.
+- **Security headers:** `weak` means the header is present but misconfigured; `missing` means absent on that response; `unknown` means the probe failed; `not assessed` is context-dependent (for example HSTS on plain HTTP).
+- **Active scanning is opt-in:** passive modules are the default; active modules require authorization confirmation.
+
+## Privacy and local data
+
+ReconX has **no central server or shared cloud database**. The GitHub repository contains source code only — no scan database, reports, credentials or other users' data. Each installation writes everything under that OS user's local data directory:
+
+```text
+~/.local/share/reconx/reconx.db     scan history and intelligence rows
+~/.local/share/reconx/clients/      per-client/project reports and exports (mode 700/600)
+~/.config/reconx/config.toml        local configuration (mode 600)
+~/.local/share/reconx/logs/         application and scan logs
+```
+
+The dashboard and API bind to loopback only, and multi-client workspaces are isolated server-side. Use separate OS users or separate `RECONX_DATA_DIR` paths if different people need separate local databases.
+
+## Update ReconX
+
+```bash
+cd ~/ReconX
+git fetch origin
+git pull --ff-only
+./install.sh --user
+reconx stop
+reconx db migrate
+reconx start --no-browser
+```
+
+## More documentation
+
+- `docs/PHASE-9-ACCEPTANCE.md` — latest acceptance notes, security posture, module details and QA checks
+- `docs/screenshots/` — screenshots of the main dashboard tabs
+- `/api/docs` — OpenAPI/Swagger UI when started with `RECONX_ENABLE_API_DOCS=1` (disabled by default)
+- Build status: **v0.9.0 (Phase 9)** — multi-client isolation, scrypt authentication, server-side sessions, CSRF protection and role-based access control, all bound to loopback by default.
 
 ---
 
@@ -173,51 +202,11 @@ sudo ./uninstall.sh            # removes /opt/reconx + launcher, keeps data
 
 ---
 
-## Dashboard
+## Module reference and data model
 
-`http://127.0.0.1:7070` (or the fallback port). Dark navy/blue professional UI with the
-full sidebar structure from the specification:
+ReconX modules are evidence collectors. Each scan combines `scope_check` with the selected profile modules, and every collected row is stored in SQLite with its source evidence, timestamps and confidence or severity labels where applicable. The current module set is `scope_check`, `domain_intel`, `dns_intel`, `subdomain_discovery`, `ip_intel`, `http_analysis`, `security_headers`, `tech_fingerprint`, `cdn_detection`, `waf_detection`, `tls_analysis`, `email_security`, `port_service` and `related_assets`.
 
-Dashboard · New Reconnaissance · Scan History · Domain Intelligence · IP Intelligence ·
-Subdomain Discovery · DNS Intelligence · WAF Detection · CDN Detection · Technology
-Fingerprinting · TLS/SSL Analysis · Email Security · Related Assets · Infrastructure
-Graph · Reports · Settings · About ReconX. Every intelligence page (Domain/IP/Subdomains/WAF/Security Headers/CDN/Technology/TLS/Email/Related, plus DNS) has a shared Target scan selector showing target — scan #id (result count, date); selecting a scan loads that scan's complete results and updates stats, filters, and CSV/JSON exports. Scan-selector counts come from `/api/intel/scan-options/{kind}` (complete per-scan row counts, including older scans whose rows were overridden in the latest-per-host view), so the number shown always matches the rows loaded. The Technology tab groups the same technology once across hosts (`?group=1`), lists all hostnames/URLs, merges evidence (headers, HTML patterns, SDK markers, JS/CSS asset names and versions), drops non-technology WhatWeb flag plugins, and keeps raw per-URL rows on the scan detail/report results.
-
-Phase 1 is live for: Dashboard (real aggregates from the DB), New Reconnaissance
-(form, target auto-detection, profile picker, passive/active mode with authorization
-confirmation modal, custom modules), Scan History (filters, live progress), Scan Detail
-(per-module timeline, counts, findings, evidence payloads, execution log, cancel),
-Infrastructure Graph (evidence-derived React Flow canvas with searchable type filters, unresolved-subdomain toggle, clickable node details/connections, directory tab, deterministic layered layout, and JSON export), Reports (listing),
-Settings (allowlist, concurrency, optional API keys — write-only secrets, audit trail),
-About (tool availability matrix, modules, limitations). **Domain Intelligence**, **DNS
-Intelligence**, **Subdomain Discovery**, **IP Intelligence**, **WAF Detection**, **CDN
-Detection**, **Technology Fingerprinting**, **TLS/SSL Analysis** and **Email Security**
-are live pages backed by `/api/intel/domain`, `/api/intel/dns`, `/api/intel/subdomains`,
-`/api/intel/ip`, `/api/intel/waf`, `/api/intel/cdn`, `/api/intel/technology`,
-`/api/intel/tls` and `/api/intel/email` (latest snapshot per asset, filters, search,
-CSV/JSON export); **Related Assets** is live on `/api/intel/related` (relationship
-filters, evidence lines, CSV/JSON), and open ports are exposed on `/api/intel/ports`.
-Every intelligence page in the sidebar is now live. The dashboard tracks DNS records,
-subdomains, live hosts, IP addresses, WAF/CDN providers, technologies, TLS hosts, email
-domains (with missing-DMARC counts), open ports and related assets plus findings from
-real rows, and the scan detail page renders RDAP registration, DNS records, subdomains,
-IP intelligence, ASN, HTTP/HTTPS analysis, WAF, CDN, technology, TLS, email-security,
-open-ports & services and related-assets tables for completed scans. **Reports** is a live
-generation/download page: pick a completed scan, choose formats (HTML/PDF/JSON/CSV/XLSX),
-generate the bundle and download any file (PDF rendered by WeasyPrint; evidence folder and
-manifest included). **Scan Comparison** (under Explore) compares two completed scans of the
-same target and shows added / removed / changed assets with before→after values, plus
-newly-expired certificates.
-
-API: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `/graph`,
-`/log`, `/cancel`), `/api/intel/domain`, `/api/intel/dns` (+ `/{scan_id}`),
-`/api/intel/subdomains`, `/api/intel/ip` (+ `/{scan_id}`), `/api/intel/waf`,
-`/api/intel/cdn`, `/api/intel/technology`, `/api/intel/tls`, `/api/intel/email`,
-`/api/intel/ports`, `/api/intel/related`, `/api/settings`, `/api/audit`, `/api/reports`,
-`POST /api/scans/{scan_id}/reports`, `GET /api/scans/{base_id}/compare/{other_id}`, tool
-availability via `/api/meta`. OpenAPI/Swagger docs (`/api/docs`, `/api/redoc`,
-`/api/openapi.json`) are disabled by default and available only with
-`RECONX_ENABLE_API_DOCS=1` for development.
+Key API areas: `/api/health`, `/api/meta`, `/api/dashboard`, `/api/scans` (+ `/results`, `/graph`, `/log`, `/cancel`), the `/api/intel/*` endpoints, `/api/settings`, `/api/audit`, `/api/reports`, and `/api/scans/{base_id}/compare/{other_id}`. OpenAPI/Swagger docs (`/api/docs`, `/api/redoc`) are disabled by default and can be enabled for development with `RECONX_ENABLE_API_DOCS=1`.
 
 ### Phase 2 intelligence modules
 
