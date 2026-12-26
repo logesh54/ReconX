@@ -182,6 +182,69 @@ def test_source_crtsh_http_error_and_bad_json():
     assert res["error"] and "ConnectTimeout" in res["error"]
 
 
+def test_source_certspotter_ok_and_errors():
+    def ok(request):
+        assert "api.certspotter.com/v1/issuances" in str(request.url)
+        assert "include_subdomains=true" in str(request.url)
+        return httpx.Response(200, json=[
+            {"id": "101", "dns_names": ["*.example.com", "www.example.com", "api.example.com", "out.example.org"],
+             "not_before": "2024-01-01", "not_after": "2024-12-31"},
+            {"id": "102", "dns_names": ["example.com", "*.dev.example.com", "mail.example.com"],
+             "not_before": "2024-02-01", "not_after": "2024-12-31"},
+        ])
+
+    client = httpx.Client(transport=httpx.MockTransport(ok))
+    res = sd.source_certspotter("example.com", client=client)
+    assert res["source"] == "certspotter" and res["error"] is None
+    assert res["hosts"] == ["api.example.com", "mail.example.com", "www.example.com"]
+    assert res["wildcards"] == ["dev.example.com", "example.com"]
+    assert res["raw"]["entries"] == 2 and res["raw"]["names_seen"] == 7
+    assert res["url"].startswith("https://api.certspotter.com/v1/issuances?")
+
+    calls = {"n": 0}
+
+    def down(request):
+        calls["n"] += 1
+        return httpx.Response(504, text="gateway timeout")
+
+    client = httpx.Client(transport=httpx.MockTransport(down))
+    res = sd.source_certspotter("example.com", client=client)
+    assert res["error"] == "HTTP 504" and res["hosts"] == [] and calls["n"] == 2
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"code": "bad"})))
+    res = sd.source_certspotter("example.com", client=client)
+    assert res["error"] == "unexpected JSON payload" and res["hosts"] == []
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text="<html>")))
+    res = sd.source_certspotter("example.com", client=client)
+    assert res["error"] and "JSONDecodeError" in res["error"]
+
+
+def test_source_hackertarget_ok_and_errors():
+    text = ("www.example.com,192.0.2.81\n"
+            "api.example.com,192.0.2.82\n"
+            "out.example.org,192.0.2.99\n"
+            "mail.example.com,192.0.2.83\n")
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text=text)))
+    res = sd.source_hackertarget("example.com", client=client)
+    assert res["source"] == "hackertarget" and res["error"] is None
+    assert res["hosts"] == ["api.example.com", "mail.example.com", "www.example.com"]
+    assert res["raw"]["lines"] == 4 and res["raw"]["sample"][0].startswith("www.example.com")
+    assert res["url"] == "https://api.hackertarget.com/hostsearch/?q=example.com"
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text="error invalid host")))
+    res = sd.source_hackertarget("example.com", client=client)
+    assert res["error"] == "error invalid host" and res["hosts"] == []
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(429, text="slow down")))
+    res = sd.source_hackertarget("example.com", client=client)
+    assert res["error"] == "HTTP 429" and res["hosts"] == []
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text="")))
+    res = sd.source_hackertarget("example.com", client=client)
+    assert res["error"] is None and res["hosts"] == [] and res["raw"]["lines"] == 0
+
+
 @pytest.mark.parametrize("source,argv_expected", [
     ("subfinder", ["/tools/subfinder", "-d", "example.com", "-json", "-silent", "-timeout", "20"]),
     ("amass", ["/tools/amass", "enum", "-passive", "-d", "example.com", "-silent"]),
@@ -261,17 +324,24 @@ def test_collect_sources_isolates_crashing_source(monkeypatch):
     def crash(domain):
         raise RuntimeError("boom")
 
+    monkeypatch.setattr(sd, "source_certspotter",
+                        lambda d: {"source": "certspotter", "hosts": ["ct.example.com"], "error": None,
+                                   "url": None, "raw": {}})
+    monkeypatch.setattr(sd, "source_hackertarget", lambda d: sd._empty_source("hackertarget"))
     monkeypatch.setattr(sd, "source_subfinder", crash)
     monkeypatch.setattr(sd, "source_amass", lambda d: sd._empty_source("amass", "not installed"))
     monkeypatch.setattr(sd, "source_assetfinder",
                         lambda d: {"source": "assetfinder", "hosts": ["api.example.com"], "error": None,
                                    "url": None, "raw": {}})
     res = REAL_SUB_COLLECT_SOURCES("example.com")
-    assert [r["source"] for r in res] == ["crt.sh", "subfinder", "amass", "assetfinder"]
+    assert [r["source"] for r in res] == [
+        "crt.sh", "certspotter", "hackertarget", "subfinder", "amass", "assetfinder"]
     assert res[0]["hosts"] == ["www.example.com"]
-    assert res[1]["error"] and "RuntimeError: boom" in res[1]["error"] and res[1]["hosts"] == []
-    assert res[2]["error"] == "not installed"
-    assert res[3]["hosts"] == ["api.example.com"]
+    assert res[1]["hosts"] == ["ct.example.com"]
+    assert res[2]["hosts"] == []
+    assert res[3]["error"] and "RuntimeError: boom" in res[3]["error"] and res[3]["hosts"] == []
+    assert res[4]["error"] == "not installed"
+    assert res[5]["hosts"] == ["api.example.com"]
 
 
 # --------------------------------------------------------------------------- DNS resolution / wildcard
@@ -382,13 +452,14 @@ def test_runner_subdomain_discovery_pipeline(client):
     assert mod["status"] == "completed", mod
     c = mod["counts"]
     assert c == {"discovered": 6, "stored": 6, "resolved": 4, "wildcard_matches": 1,
-                 "sources_ok": 3, "sources_failed": 1, "evidence": 6, "findings": 1}
-    assert "6 subdomain(s) discovered from 3 source(s) (1 unavailable/failed)" in mod["summary"]
+                 "sources_ok": 5, "sources_failed": 1, "evidence": 8, "findings": 1}
+    assert "6 subdomain(s) discovered from 5 source(s) (1 unavailable/failed)" in mod["summary"]
     assert "4 resolved" in mod["summary"] and "wildcard DNS detected" in mod["summary"]
     assert mod["details"]["wildcard_ips"] == ["203.0.113.250"]
     assert mod["details"]["truncated"] is False
     srcs = {s["source"]: s for s in mod["details"]["sources"]}
     assert srcs["crt.sh"]["found"] == 5 and srcs["subfinder"]["found"] == 2
+    assert srcs["certspotter"]["found"] == 0 and srcs["hackertarget"]["found"] == 0
     assert srcs["amass"]["error"] == "not installed" and srcs["assetfinder"]["found"] == 2
 
     res = client.get(f"/api/scans/{scan['id']}/results").json()
@@ -414,7 +485,7 @@ def test_runner_subdomain_discovery_pipeline(client):
 
     ev = res["evidence"]
     kinds = [e["kind"] for e in ev]
-    assert kinds.count("subdomain_source") == 4
+    assert kinds.count("subdomain_source") == 6
     assert kinds.count("wildcard_check") == 1
     assert kinds.count("subdomain_resolution") == 1
     src_ev = {e["payload_json"]["source"]: e for e in ev if e["kind"] == "subdomain_source"}
@@ -476,13 +547,13 @@ def test_runner_some_sources_empty_and_missing(client):
     assert scan["status"] == "completed"
     mod = next(m for m in scan["modules"] if m["name"] == "subdomain_discovery")
     assert mod["status"] == "completed"
-    assert mod["counts"]["discovered"] == 0 and mod["counts"]["sources_ok"] == 1
+    assert mod["counts"]["discovered"] == 0 and mod["counts"]["sources_ok"] == 3
     assert mod["counts"]["sources_failed"] == 3
-    assert "0 subdomain(s) discovered from 1 source(s) (3 unavailable/failed); 0 resolved" in mod["summary"]
+    assert "0 subdomain(s) discovered from 3 source(s) (3 unavailable/failed); 0 resolved" in mod["summary"]
     res = client.get(f"/api/scans/{scan['id']}/results").json()
     assert res["subdomains"] == [] and res["findings"] == []
     kinds = [e["kind"] for e in res["evidence"]]
-    assert kinds.count("subdomain_source") == 4 and kinds.count("wildcard_check") == 1
+    assert kinds.count("subdomain_source") == 6 and kinds.count("wildcard_check") == 1
     assert kinds.count("subdomain_resolution") == 1
 
 
@@ -550,3 +621,38 @@ def test_host_priority_orders_noise_last():
     key = lambda h: host_priority(h, {"crt.sh"} if h.startswith("0a") else {"subfinder"})
     assert sorted(pair, key=key) == pair
     assert sorted(pair, key=lambda h: host_priority(h, {"subfinder"})) == list(reversed(pair))
+
+
+def test_runner_builtin_fallbacks_survive_crt_failure_without_tools(client, monkeypatch):
+    def fallback_sources(domain: str) -> list[dict]:
+        return [
+            {"source": "crt.sh", "hosts": [], "error": "ConnectError: [Errno 104] Connection reset by peer",
+             "url": "https://crt.sh/?q=%25.example.com&output=json", "raw": {}},
+            {"source": "certspotter", "hosts": ["www.example.com", "api.example.com"],
+             "wildcards": [], "error": None,
+             "url": "https://api.certspotter.com/v1/issuances?domain=example.com&include_subdomains=true&expand=dns_names",
+             "raw": {"entries": 2, "sample": []}},
+            {"source": "hackertarget", "hosts": ["www.example.com"], "wildcards": [], "error": None,
+             "url": "https://api.hackertarget.com/hostsearch/?q=example.com", "raw": {"lines": 1}},
+            {"source": "subfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+            {"source": "assetfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
+        ]
+
+    monkeypatch.setattr(sd, "collect_sources", fallback_sources)
+    created = post_sub_scan(client)
+    scan = wait_scan(client, created["id"])
+    mod = next(m for m in scan["modules"] if m["name"] == "subdomain_discovery")
+    assert mod["status"] == "completed", mod
+    assert mod["counts"]["discovered"] == 2 and mod["counts"]["stored"] == 2
+    assert mod["counts"]["sources_ok"] == 2 and mod["counts"]["sources_failed"] == 4
+    assert "2 subdomain(s) discovered from 2 source(s) (4 unavailable/failed)" in mod["summary"]
+    res = client.get(f"/api/scans/{scan['id']}/results").json()
+    by = {s["hostname"]: s for s in res["subdomains"]}
+    assert set(by) == {"www.example.com", "api.example.com"}
+    assert by["www.example.com"]["discovery_sources"] == ["certspotter", "hackertarget"]
+    assert by["api.example.com"]["discovery_sources"] == ["certspotter"]
+    srcs = {e["payload_json"]["source"]: e for e in res["evidence"] if e["kind"] == "subdomain_source"}
+    assert srcs["crt.sh"]["payload_json"]["error"].startswith("ConnectError")
+    assert srcs["certspotter"]["payload_json"]["found"] == 2
+    assert srcs["hackertarget"]["payload_json"]["found"] == 1

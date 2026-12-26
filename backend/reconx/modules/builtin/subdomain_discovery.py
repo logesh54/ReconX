@@ -1,7 +1,9 @@
 """Subdomain discovery - passive enumeration, DNS resolution, wildcard detection (Phase 3).
 
-Passive by design: queries Certificate Transparency (crt.sh) over HTTPS and runs
-local passive sources (subfinder / amass -passive / assetfinder) when installed.
+Passive by design: queries built-in public passive sources (crt.sh, Cert Spotter,
+HackerTarget) over HTTPS and runs local passive sources (subfinder / amass -passive /
+assetfinder) when installed. No local binary is required: crt.sh, Cert Spotter and
+HackerTarget work on a fresh installation.
 No packets are sent to the discovered hosts; DNS resolution uses the system
 resolver only.
 
@@ -46,7 +48,7 @@ log = logging.getLogger("reconx.modules.subdomain_discovery")
 SPEC = ModuleSpec(
     name="subdomain_discovery",
     title="Subdomain discovery",
-    description="Passive subdomain enumeration (crt.sh, subfinder, amass, assetfinder), dedupe, DNS resolution, wildcard detection.",
+    description="Passive subdomain enumeration (built-in crt.sh, Cert Spotter, HackerTarget + optional subfinder/amass/assetfinder), dedupe, DNS resolution, wildcard detection.",
     activity="passive",
     phase=3,
     order=30,
@@ -55,10 +57,14 @@ SPEC = ModuleSpec(
 
 USER_AGENT = f"ReconX/{__version__} (local reconnaissance; passive subdomain discovery)"
 CRT_SH_URL = "https://crt.sh/?q=%25.{domain}&output=json"
-CRT_SH_TIMEOUT_S = 35.0
+CERTSPOTTER_URL = "https://api.certspotter.com/v1/issuances?domain={domain}&include_subdomains=true&expand=dns_names"
+HACKERTARGET_URL = "https://api.hackertarget.com/hostsearch/?q={domain}"
+CRT_SH_TIMEOUT_S = 25.0
+CERTSPOTTER_TIMEOUT_S = 25.0
+HACKERTARGET_TIMEOUT_S = 20.0
 SUBFINDER_TIMEOUT_S = 60.0
 ASSETFINDER_TIMEOUT_S = 30.0
-AMASS_TIMEOUT_S = 50.0
+AMASS_TIMEOUT_S = 30.0
 
 MAX_SUBDOMAINS = 250
 RESOLVE_WORKERS = 8
@@ -69,8 +75,8 @@ WILDCARD_SAMPLES = 2
 _LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _HEX_LABEL_RE = re.compile(r"^[0-9a-f]{4,}$")
 
-SOURCE_NAMES: tuple[str, ...] = ("crt.sh", "subfinder", "amass", "assetfinder")
-TRUSTED_SOURCES: frozenset[str] = frozenset({"crt.sh", "amass", "assetfinder"})
+SOURCE_NAMES: tuple[str, ...] = ("crt.sh", "certspotter", "hackertarget", "subfinder", "amass", "assetfinder")
+TRUSTED_SOURCES: frozenset[str] = frozenset({"crt.sh", "certspotter", "amass", "assetfinder"})
 
 # Common service labels used only to prioritise which discovered hostnames get
 # resolved first when a large CT result set exceeds the per-scan cap.
@@ -174,6 +180,54 @@ def parse_crt_sh_entries(entries: Any, domain: str) -> dict[str, Any]:
     }
 
 
+def parse_certspotter_entries(entries: Any, domain: str) -> dict[str, Any]:
+    """Extract in-scope subdomains + wildcard names from Cert Spotter JSON rows."""
+    hosts: set[str] = set()
+    wildcards: set[str] = set()
+    total_names = 0
+    if not isinstance(entries, list):
+        return {"hosts": [], "wildcards": [], "names_seen": 0}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        names: list[str] = []
+        dns_names = entry.get("dns_names")
+        if isinstance(dns_names, list):
+            names.extend(n for n in dns_names if isinstance(n, str))
+        common_name = entry.get("common_name")
+        if isinstance(common_name, str):
+            names.append(common_name)
+        for raw in names:
+            total_names += 1
+            host, wild_base = normalize_candidate(raw)
+            if wild_base is not None and in_scope_subdomain("x." + wild_base, domain):
+                wildcards.add(wild_base)
+                continue
+            if host is not None and in_scope_subdomain(host, domain):
+                hosts.add(host)
+    return {"hosts": sorted(hosts), "wildcards": sorted(wildcards), "names_seen": total_names}
+
+
+def parse_hackertarget_lines(text: str, domain: str) -> tuple[list[str], int]:
+    """Parse HackerTarget hostsearch lines (`host,ip`) into in-scope hostnames."""
+    hosts: set[str] = set()
+    lines = 0
+    if not isinstance(text, str):
+        return [], 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        lines += 1
+        if "," not in line:
+            continue
+        candidate = line.split(",", 1)[0].strip()
+        host, _ = normalize_candidate(candidate)
+        if host is not None and in_scope_subdomain(host, domain):
+            hosts.add(host)
+    return sorted(hosts), lines
+
+
 def parse_tool_lines(text: str, domain: str, *, json_lines: bool = False) -> tuple[list[str], dict[str, int]]:
     """Parse plain hostname lines (assetfinder/amass) or subfinder JSON lines."""
     hosts: set[str] = set()
@@ -241,7 +295,8 @@ def source_crtsh(domain: str, *, client: httpx.Client | None = None,
             if client is not None:
                 resp = client.get(url, headers=headers, timeout=timeout_s)
             else:
-                with httpx.Client(timeout=timeout_s, follow_redirects=True, headers=headers) as c:
+                with httpx.Client(timeout=timeout_s, follow_redirects=True, headers=headers,
+                                  trust_env=False) as c:
                     resp = c.get(url)
             if resp.status_code != 200:
                 last_error = f"HTTP {resp.status_code}"
@@ -266,6 +321,74 @@ def source_crtsh(domain: str, *, client: httpx.Client | None = None,
         except (httpx.HTTPError, ValueError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"[:200]
     return _empty_source("crt.sh", last_error or "request failed", url)
+
+
+def source_certspotter(domain: str, *, client: httpx.Client | None = None,
+                       timeout_s: float = CERTSPOTTER_TIMEOUT_S) -> dict[str, Any]:
+    """Certificate Transparency fallback via Cert Spotter (public API, no key)."""
+    url = CERTSPOTTER_URL.format(domain=domain)
+    last_error: str | None = None
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    for attempt in range(2):
+        try:
+            if client is not None:
+                resp = client.get(url, headers=headers, timeout=timeout_s)
+            else:
+                with httpx.Client(timeout=timeout_s, follow_redirects=True, headers=headers,
+                                  trust_env=False) as c:
+                    resp = c.get(url)
+            if resp.status_code != 200:
+                last_error = f"HTTP {resp.status_code}"
+                continue
+            data = resp.json()
+            if not isinstance(data, list):
+                return _empty_source("certspotter", "unexpected JSON payload", url)
+            parsed = parse_certspotter_entries(data, domain)
+            raw = {
+                "entries": len(data),
+                "names_seen": parsed["names_seen"],
+                "wildcards": parsed["wildcards"],
+                "sample": [
+                    {"id": e.get("id"), "dns_names": (e.get("dns_names") or [])[:20],
+                     "not_before": e.get("not_before"), "not_after": e.get("not_after")}
+                    for e in data[:20] if isinstance(e, dict)
+                ],
+            }
+            return {"source": "certspotter", "hosts": parsed["hosts"],
+                    "wildcards": parsed["wildcards"], "error": None, "url": url, "raw": raw}
+        except (httpx.HTTPError, ValueError) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"[:200]
+    return _empty_source("certspotter", last_error or "request failed", url)
+
+
+def source_hackertarget(domain: str, *, client: httpx.Client | None = None,
+                        timeout_s: float = HACKERTARGET_TIMEOUT_S) -> dict[str, Any]:
+    """Passive DNS fallback via HackerTarget hostsearch (public API, no key)."""
+    url = HACKERTARGET_URL.format(domain=domain)
+    last_error: str | None = None
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/plain"}
+    for attempt in range(2):
+        try:
+            if client is not None:
+                resp = client.get(url, headers=headers, timeout=timeout_s)
+            else:
+                with httpx.Client(timeout=timeout_s, follow_redirects=True, headers=headers,
+                                  trust_env=False) as c:
+                    resp = c.get(url)
+            if resp.status_code != 200:
+                last_error = f"HTTP {resp.status_code}"
+                continue
+            text = resp.text or ""
+            low = text.strip().lower()
+            if low.startswith("error") or "api count exceeded" in low:
+                return _empty_source("hackertarget", text.strip()[:200] or "query error", url)
+            hosts, lines = parse_hackertarget_lines(text, domain)
+            raw = {"lines": lines, "sample": [ln.strip()[:200] for ln in text.splitlines()[:20] if ln.strip()]}
+            return {"source": "hackertarget", "hosts": hosts, "wildcards": [],
+                    "error": None, "url": url, "raw": raw}
+        except (httpx.HTTPError, ValueError) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"[:200]
+    return _empty_source("hackertarget", last_error or "request failed", url)
 
 
 def source_subfinder(domain: str, *, timeout_s: float = SUBFINDER_TIMEOUT_S) -> dict[str, Any]:
@@ -322,8 +445,10 @@ def source_assetfinder(domain: str, *, timeout_s: float = ASSETFINDER_TIMEOUT_S)
 def collect_sources(domain: str) -> list[dict[str, Any]]:
     """Run every passive source concurrently; a failing source never aborts the rest."""
     funcs: list[tuple[str, Callable[[str], dict[str, Any]]]] = [
-        ("crt.sh", source_crtsh), ("subfinder", source_subfinder),
-        ("amass", source_amass), ("assetfinder", source_assetfinder),
+        ("crt.sh", source_crtsh), ("certspotter", source_certspotter),
+        ("hackertarget", source_hackertarget),
+        ("subfinder", source_subfinder), ("amass", source_amass),
+        ("assetfinder", source_assetfinder),
     ]
     results: dict[str, dict[str, Any]] = {}
     with cf.ThreadPoolExecutor(max_workers=len(funcs), thread_name_prefix="reconx-src") as pool:

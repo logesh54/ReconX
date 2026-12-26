@@ -902,3 +902,32 @@ tools available). Frontend rebuilt; full backend suite **731 passed** (including
 tests, route-classification audit and the workspace-switch browser test; the browser test
 now accepts the selector's `/api/intel/scan-options/domain` request for an empty
 workspace). TypeScript `--noEmit` clean; production build updated.
+
+
+## 22. Subdomain discovery reliability on a fresh machine (2026-12-23)
+
+Reported from a fresh install: subdomain discovery failed with
+`All subdomain sources failed (crt.sh: ConnectError: [Errno 104] Connection reset by peer;
+subfinder: not installed; amass: timed out after 50s; assetfinder: not installed)`.
+Root causes: (a) crt.sh is the only built-in source and can reset/return 502 for some
+networks; (b) local tools are optional, so a fresh machine had no alternative source;
+(c) amass could consume the whole 50 s module window before failing.
+
+Fixes in `backend/reconx/modules/builtin/subdomain_discovery.py`:
+- Added two **built-in, no-install** passive fallbacks that run concurrently with crt.sh:
+  - `certspotter` — `https://api.certspotter.com/v1/issuances?domain=...&include_subdomains=true&expand=dns_names`
+    (JSON parser, wildcards, retry on 5xx, 25 s timeout)
+  - `hackertarget` — `https://api.hackertarget.com/hostsearch/?q=...` (passive DNS host,ip
+    parser, 20 s timeout, detects rate-limit/error text)
+- crt.sh keeps its retry, timeout reduced to 25 s, and uses `trust_env=False` so desktop
+  proxy environment variables cannot break direct public API calls (same posture as web probes).
+- `amass` timeout reduced 50 s → 30 s so a hung local binary no longer stalls the whole module.
+- Source order/evidence now includes all six sources: crt.sh, certspotter, hackertarget,
+  subfinder, amass, assetfinder. Missing tools remain non-fatal; the module completes when any
+  source succeeds, and only fails when every source fails.
+
+Verified live on `orgintel360.com` with crt.sh returning HTTP 502 on this network:
+certspotter returned 2 hosts, hackertarget 3 hosts, subfinder 3, assetfinder 3; amass
+timed out at 30 s; overall 3 subdomains discovered, module completed. Tests: added
+Cert Spotter/HackerTarget parser + error tests and a runner test where crt.sh fails but
+the built-in fallbacks succeed without local tools; updated deterministic fakes/counts.

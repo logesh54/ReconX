@@ -305,6 +305,8 @@ def _fake_sub_sources(domain: str) -> list[dict]:
     if domain == "sourcesfail.test":
         return [
             {"source": "crt.sh", "hosts": [], "error": "HTTP 503", "url": None, "raw": {}},
+            {"source": "certspotter", "hosts": [], "error": "HTTP 503", "url": None, "raw": {}},
+            {"source": "hackertarget", "hosts": [], "error": "HTTP 429", "url": None, "raw": {}},
             {"source": "subfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
             {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
             {"source": "assetfinder", "hosts": [], "error": "timed out after 30s", "url": None, "raw": {}},
@@ -312,6 +314,8 @@ def _fake_sub_sources(domain: str) -> list[dict]:
     if domain == "empty.test":
         return [
             {"source": "crt.sh", "hosts": [], "wildcards": [], "error": None, "url": None, "raw": {"entries": 0}},
+            {"source": "certspotter", "hosts": [], "wildcards": [], "error": None, "url": None, "raw": {"entries": 0}},
+            {"source": "hackertarget", "hosts": [], "error": None, "url": None, "raw": {"lines": 0}},
             {"source": "subfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
             {"source": "amass", "hosts": [], "error": "not installed", "url": None, "raw": {}},
             {"source": "assetfinder", "hosts": [], "error": "not installed", "url": None, "raw": {}},
@@ -324,6 +328,12 @@ def _fake_sub_sources(domain: str) -> list[dict]:
          "raw": {"entries": 3, "names_seen": 9, "wildcards": [domain],
                  "sample": [{"id": 1, "name_value": f"*.{domain}\nwww.{domain}", "not_before": "2024-01-01",
                              "not_after": "2025-01-01", "issuer_name": "Example CA"}]}},
+        {"source": "certspotter", "hosts": [], "wildcards": [], "error": None,
+         "url": f"https://api.certspotter.com/v1/issuances?domain={domain}&include_subdomains=true&expand=dns_names",
+         "raw": {"entries": 0, "names_seen": 0, "wildcards": [], "sample": []}},
+        {"source": "hackertarget", "hosts": [], "wildcards": [], "error": None,
+         "url": f"https://api.hackertarget.com/hostsearch/?q={domain}",
+         "raw": {"lines": 0, "sample": []}},
         {"source": "subfinder", "hosts": [f"www.{domain}", f"dev.{domain}"],
          "error": None, "url": None,
          "raw": {"sub_sources": {"crtsh": 2}, "timed_out": False, "lines": 2, "version": "2.17.0"}},
